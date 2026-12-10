@@ -85,13 +85,13 @@ jobs:
       matrix:
         tank:
           - id: tank-marine
-            label: 海水鱼版
+            label: 多鱼缸版
             dir: cyber-tank-marine
-            title: 赛博鱼缸 · 海水鱼版 (Waveshare 2.16)
+            title: 赛博鱼缸 · 多鱼缸版 (Waveshare 2.16)
           - id: tank-freshwater
-            label: 淡水原版
+            label: 海水原版
             dir: cyber-tank-freshwater
-            title: 赛博鱼缸 · 淡水原版 (Waveshare 2.16)
+            title: 赛博鱼缸 · 海水原版 (Waveshare 2.16)
     steps:
       - uses: actions/checkout@v4
 
