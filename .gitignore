@@ -4,16 +4,21 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# PlatformIO local build artifacts
+# PlatformIO & ESP-IDF local build artifacts
 esp32-perch/.pio/
 .pio/
+cyber-tank-marine/firmware/build*/
+cyber-tank-marine/firmware/keys/
+cyber-tank-freshwater/firmware/build*/
+cyber-tank-freshwater/firmware/keys/
+docs/firmware/*.bin
+docs/firmware/**/*.bin
 
-# Large local generated assets & BirdNET caches (re-generated via server/prepare_tf_card.py or GitHub Releases)
+# Large local generated assets & BirdNET caches (re-generated via server/prepare_tf_card.py)
 server/cache/
 tf_card_ready/
 *.zip
-*.bin
 
-# Personal Wi-Fi / API credentials or scratch files
+# Personal notes or credentials
 .env
 第一句提示词.txt
