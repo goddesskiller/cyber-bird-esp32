@@ -1,0 +1,98 @@
+name: Build Firmware & Deploy Web Flasher
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-waveshare-2-16-${{ hashFiles('esp32-perch/platformio.ini') }}
+          restore-keys: |
+            pio-waveshare-2-16-
+
+      - name: Install PlatformIO & esptool
+        run: |
+          python -m pip install --upgrade pip
+          pip install platformio==6.2.0 esptool
+
+      - name: Build ESP32-S3 Firmware (waveshare-amoled-2-16)
+        run: |
+          pio run -e waveshare-amoled-2-16 -d esp32-perch
+
+      - name: Merge 0x0 Web Serial Firmware & Generate Manifest
+        run: |
+          mkdir -p docs/firmware
+          BUILD="esp32-perch/.pio/build/waveshare-amoled-2-16"
+          IMAGE="cyber-bird-waveshare-2-16.bin"
+          VERSION="v1.0-${GITHUB_SHA::7}"
+
+          python -m esptool --chip esp32s3 merge_bin \
+            -o "docs/firmware/$IMAGE" \
+            --flash_mode qio --flash_freq 80m --flash_size 16MB \
+            0x0     "$BUILD/bootloader.bin" \
+            0x8000  "$BUILD/partitions.bin" \
+            0x10000 "$BUILD/firmware.bin"
+
+          cat > docs/firmware/manifest.json <<EOF
+          {
+            "name": "赛博鸟叫 · 浙江/杭州离线儿童版",
+            "version": "$VERSION",
+            "new_install_prompt_erase": false,
+            "builds": [
+              {
+                "chipFamily": "ESP32-S3",
+                "parts": [
+                  { "path": "$IMAGE", "offset": 0 }
+                ]
+              }
+            ]
+          }
+          EOF
+          ls -lh docs/firmware/
+
+      - name: Upload Merged Firmware Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyber-bird-waveshare-2-16-firmware
+          path: docs/firmware/
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

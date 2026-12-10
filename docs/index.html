@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>赛博鸟叫 · 在线烧录固件（微雪 ESP32-S3 2.16" AMOLED）</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root {
+      --bg: #0c2636;
+      --card: #12384c;
+      --accent: #ec7e24;
+      --mint: #229e6c;
+      --yellow: #ffe86e;
+      --text: #f3fbff;
+      --muted: #a9d4e4;
+      --border: rgba(180, 236, 248, 0.22);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #185b75 0%, var(--bg) 65%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 36px 20px 64px;
+    }
+    .hero {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(34, 158, 108, 0.24);
+      border: 1px solid rgba(114, 240, 186, 0.45);
+      color: #a9ffdb;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      letter-spacing: 0.5px;
+    }
+    .sub {
+      color: var(--muted);
+      font-size: 15px;
+      margin: 0 auto;
+      max-width: 600px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      margin-bottom: 18px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+    }
+    .flash-box {
+      text-align: center;
+      padding: 28px 20px;
+    }
+    esp-web-install-button {
+      --esp-tools-button-color: var(--accent);
+      --esp-tools-button-text-color: #ffffff;
+      --esp-tools-button-border-radius: 14px;
+    }
+    .flash-btn {
+      background: linear-gradient(135deg, #f3902f, #e26a1b);
+      color: #fff;
+      border: 2px solid #ffe86e;
+      border-radius: 14px;
+      padding: 14px 32px;
+      font-size: 18px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 8px 22px rgba(236, 126, 36, 0.35);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .flash-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .flash-btn:active { transform: translateY(0); }
+    .hint {
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .mini {
+      background: rgba(10, 32, 46, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .mini h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      color: var(--yellow);
+    }
+    .mini p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 18px;
+      color: #fff;
+    }
+    ol {
+      margin: 0;
+      padding-left: 20px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    ol li { margin-bottom: 8px; }
+    code {
+      background: rgba(0, 0, 0, 0.32);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--yellow);
+      font-size: 13px;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 28px;
+      font-size: 12px;
+      color: var(--muted);
+      opacity: 0.85;
+    }
+    a { color: #7ce2ff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div class="badge">Waveshare ESP32-S3-Touch-AMOLED-2.16 · 离线儿童友好版</div>
+      <h1>赛博鸟叫 · 在线烧录工具</h1>
+      <p class="sub">
+        无需安装任何编程环境，用 Chrome / Edge 浏览器连上 USB 数据线即可一键刷入最新固件。
+      </p>
+    </div>
+
+    <div class="card flash-box">
+      <esp-web-install-button manifest="./firmware/manifest.json">
+        <button slot="activate" class="flash-btn">连接开发板并在线烧录固件</button>
+        <span slot="unsupported" style="color:#ffd08a;font-size:14px;">
+          当前浏览器不支持 Web Serial，请使用桌面版 <b>Chrome</b> 或 <b>Microsoft Edge</b> 打开本页面。
+        </span>
+        <span slot="not-allowed" style="color:#ffd08a;font-size:14px;">
+          需要在 HTTPS 或 localhost 环境下才能调用串口烧录。
+        </span>
+      </esp-web-install-button>
+      <div class="hint">
+        支持芯片：<b>ESP32-S3R8 (16MB Flash + 8MB PSRAM)</b> · 首次连接请选择 <code>USB JTAG/serial debug unit</code><br />
+        若无法自动进入下载模式：按住开发板上的 <b>BOOT</b> 键 → 重新插拔 USB → 松开 BOOT 键再点上方按钮。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>核心功能亮点</h2>
+      <div class="grid">
+        <div class="mini">
+          <h3>浙江 666 种满屏鸟图鉴</h3>
+          <p>408×408 无边框巨幅花叔鸟贴纸、小学识字基准生僻字淡黄注音、公园常见度星星 ★★★，100% 支持本地物理建模合成鸟叫。</p>
+        </div>
+        <div class="mini">
+          <h3>杭州 510 种鸟「? 猜鸟」游戏</h3>
+          <p>专为杭州小朋友打造：先藏图放鸟叫声，轻点屏幕揭晓巨幅鸟贴纸与注音，自带护耳 75% 音量上限。</p>
+        </div>
+        <div class="mini">
+          <h3>森林晨鸣 · 全屏群鸟合唱</h3>
+          <p>全屏纯黑 3D 星空声纹动画，左右滑一键换一批 12 种新鸟，支持稀疏 / 林间 / 热闹三种森林氛围。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>烧录后 2 分钟上手步骤</h2>
+      <ol>
+        <li><b>准备 TF 卡（FAT32 格式）</b>：在电脑上运行仓库里的 <code>python server/prepare_tf_card.py</code>（或从 GitHub Releases 下载预打包资源），把生成的 <code>tf_card_ready/</code> 内全部文件（<code>NotoSansSC.ttf</code> 与 <code>birds/</code> 文件夹）拷贝到 TF 卡根目录，插回开发板。</li>
+        <li><b>插入小喇叭</b>：确认开发板背面 <code>SPK</code>（MX1.25 2PIN）口已插好 8Ω 1W~2W 腔体小喇叭。</li>
+        <li><b>手势操作</b>：全屏下 <b>左右滑切鸟</b>、<b>上下滑调音量</b>（不呼出面板）；<b>轻点屏幕</b> 呼出童趣糖果操作栏（进入 <code>? 猜鸟</code>、<code>♫ 合唱</code> 或切换 <code>叫1声 / 叫2声 / 叫3声 / 连续叫</code> 轮播）。</li>
+      </ol>
+    </div>
+
+    <div class="footer">
+      基于 <a href="https://github.com/emwstudio/esp32-perch" target="_blank">emwstudio/esp32-perch</a>、
+      <a href="https://github.com/sha5b/Lyrebird" target="_blank">sha5b/Lyrebird</a>（CC BY-NC-SA 4.0）与
+      <a href="https://github.com/alchaincyf/huashu-bird-sticker" target="_blank">花叔鸟贴纸</a>（CC BY 4.0）二次开发 · 仅限非商业学习与分享使用
+    </div>
+  </div>
+</body>
+</html>

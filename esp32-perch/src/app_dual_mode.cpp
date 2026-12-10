@@ -1,0 +1,1013 @@
+#include "app_dual_mode.h"
+
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "audio.h"
+#include "bird_cache.h"
+#include "bird_data.h"
+#include "bird_gallery.h"
+#include "buttons.h"
+#include "chinese_text.h"
+#include "chorus.h"
+#include "display.h"
+#include "galaxy.h"
+#include "http_birdnet.h"
+#include "mic_input.h"
+#include "perch_user_config.h"
+#include "radar_ui.h"
+#include "result_ui.h"
+#include "ui.h"
+
+namespace {
+enum DualScreen : uint8_t {
+    SCREEN_GALLERY = 0,   // 开机默认：浙江 666 种沉浸极限大图图鉴
+    SCREEN_SYNTH = 1,     // 全屏沉浸「森林晨鸣 / 群鸟合唱」
+    SCREEN_QUIZ = 2,      // 杭州 510 种鸟专属「猜猜我是谁」听声猜鸟小游戏
+    SCREEN_RADAR = 3,     // 在线识鸟（按实体键 GPIO18 触发，连上 iPhone 热点后可用）
+    SCREEN_RESULT = 4,    // 在线识鸟结果页
+};
+
+constexpr int PIN_BTN = 18;
+constexpr uint32_t FRAME_INTERVAL_MS = 40;  // 25 Hz
+
+// 沉浸极限大图布局常量（顶部 72px 独立标题，下方 408x408 贴底满屏巨图，100% 零重叠）
+constexpr int16_t GAL_TITLE_H = 72;
+constexpr int16_t GAL_STICKER_X = 36;
+constexpr int16_t GAL_STICKER_Y = 72;
+constexpr int16_t GAL_STICKER_SIZE = 408;  // 408x408 极限满屏鸟贴纸（实机 3.30cm）
+constexpr int16_t GAL_OVL_Y = 262;         // 呼出操作栏起始 Y（总高 218px，超大糖果按钮）
+constexpr int16_t GAL_VOL_Y = 262;
+constexpr int16_t GAL_VOL_H = 6;
+constexpr int16_t GAL_TOP_ROW_Y = 276;
+constexpr int16_t GAL_TOP_ROW_H = 86;
+constexpr int16_t GAL_BAR_Y = 372;
+constexpr int16_t GAL_BAR_H = 100;
+constexpr uint32_t GAL_OVERLAY_TIMEOUT_MS = 4000;
+
+// 图鉴页轮播模式（按真实鸟鸣完整句数触发切换，绝不半截掐断鸟叫）
+enum GalleryPlayMode : uint8_t {
+    PLAY_1_SONG = 0,      // 叫1声
+    PLAY_2_SONGS = 1,     // 叫2声（开机默认）
+    PLAY_3_SONGS = 2,     // 叫3声
+    PLAY_CONTINUOUS = 3,  // 连续叫
+    PLAY_OFF = 4,         // 已静音
+    PLAY_MODE_COUNT = 5,
+};
+
+DualScreen s_screen = SCREEN_GALLERY;
+uint32_t s_lastFrameMs = 0;
+uint32_t s_radarFrame = 0;
+
+// 实体按键状态
+bool s_hwDown = false;
+uint32_t s_hwDownMs = 0;
+
+// 图鉴状态
+int s_galleryIdx = 0;
+bool s_galleryHasSynth = false;
+GalleryPlayMode s_playMode = PLAY_2_SONGS;
+uint32_t s_songDoneAtMs = 0;
+bool s_songDoneWaiting = false;
+bool s_overlayVisible = false;
+uint32_t s_overlayUntil = 0;
+uint32_t s_volToastUntil = 0;
+uint32_t s_hintUntil = 0;  // 首次开机 2.5 秒手势轻引导
+
+// 杭州专属「猜猜我是谁」游戏状态
+int s_quizIdx = -1;
+bool s_quizRevealed = false;
+int s_quizSolvedCount = 0;
+CacheEntry s_quizEntry;
+
+// 在线识鸟状态
+bool s_resultHasSynth = false;
+uint32_t s_toastUntil = 0;
+
+// 儿童护耳音量调节（软上限 USER_MAX_VOLUME = 75%）
+void adjustKidSafeVolume(float delta) {
+    float v = audioGetVolume() + delta;
+    if (v < 0.08f) v = 0.08f;
+    if (v > USER_MAX_VOLUME) v = USER_MAX_VOLUME;
+    audioSetVolume(v);
+}
+
+const char* playModeLabel(GalleryPlayMode mode) {
+    switch (mode) {
+        case PLAY_1_SONG: return "叫1声";
+        case PLAY_2_SONGS: return "叫2声";
+        case PLAY_3_SONGS: return "叫3声";
+        case PLAY_CONTINUOUS: return "连续叫";
+        case PLAY_OFF: return "已静音";
+        default: return "叫2声";
+    }
+}
+
+uint32_t playModeTargetSongs(GalleryPlayMode mode) {
+    switch (mode) {
+        case PLAY_1_SONG: return 1;
+        case PLAY_2_SONGS: return 2;
+        case PLAY_3_SONGS: return 3;
+        default: return 0;
+    }
+}
+
+const char* rarityStarsText(uint8_t rarity) {
+    if (rarity >= 3) return "★★★";
+    if (rarity == 2) return "★★";
+    return "★";
+}
+
+const char* rarityLabelText(uint8_t rarity) {
+    if (rarity >= 3) return "公园常见";
+    if (rarity == 2) return "郊野可见";
+    return "稀有偶见";
+}
+
+// 仅在真正连上 iPhone 热点时在右上角提示绿色“识鸟”入口（离线完全隐藏）
+void drawOnlineBadgeIfConnected() {
+    if (!httpBirdnetWifiConnected()) return;
+    const int16_t bx = 388;
+    const int16_t by = 8;
+    const int16_t bw = 84;
+    const int16_t bh = 30;
+    const uint16_t bg = rgb565(20, 148, 84);
+    displayGfx().fillRoundRect(bx, by, bw, bh, 8, bg);
+    const char* label = "识鸟";
+    const int tw = uiTextWidth(label, 2);
+    const int tx = bx + (bw - (tw > 0 ? tw : 40)) / 2;
+    uiDrawText(tx, by + 5, 2, RGB565_WHITE, bg, label);
+}
+
+void showToast(const char* msg, uint32_t durationMs = 2000) {
+    const int16_t y = 210;
+    const int16_t h = 56;
+    const uint16_t bg = rgb565(24, 32, 48);
+    const uint16_t border = rgb565(255, 200, 64);
+    displayGfx().fillRoundRect(36, y, 408, h, 12, bg);
+    displayGfx().drawRoundRect(36, y, 408, h, 12, border);
+    resultUiText(48, y + 14, 384, 30, msg, 2, 1, RGB565_WHITE, bg);
+    s_toastUntil = millis() + durationMs;
+}
+
+void drawScaledSticker(const uint16_t* src224, int16_t dstX, int16_t dstY,
+                       int16_t dstSize, uint16_t bg) {
+    uint16_t* rowBuf = (uint16_t*)heap_caps_malloc(
+        (size_t)dstSize * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rowBuf) return;
+    for (int16_t y = 0; y < dstSize; y++) {
+        const int16_t sy = (int16_t)((int32_t)y * RESULT_STICKER_SOURCE_SIZE / dstSize);
+        const uint16_t* srcRow = src224 + sy * RESULT_STICKER_SOURCE_SIZE;
+        for (int16_t x = 0; x < dstSize; x++) {
+            const int16_t sx = (int16_t)((int32_t)x * RESULT_STICKER_SOURCE_SIZE / dstSize);
+            const uint16_t px = srcRow[sx];
+            rowBuf[x] = (px == RGB565_BLACK) ? bg : px;
+        }
+        displayGfx().draw16bitRGBBitmap(dstX, dstY + y, rowBuf, dstSize, 1);
+    }
+    free(rowBuf);
+}
+
+// 汉字纯白粗体 + 括号拼音淡黄色高亮（右对齐排版在顶部标题栏，方便儿童一眼区分字与音！）
+void drawTitleWithPinyinRightAligned(const char* text, int16_t rightX, int16_t maxW,
+                                     int16_t barH, uint16_t bg) {
+    if (!text || !*text) return;
+    const uint16_t cPinyin = rgb565(255, 232, 110);  // 柔和淡黄色
+
+    uint8_t titleSize = 2;
+    int totalW = 0;
+    for (int sz = 5; sz >= 2; sz--) {
+        const int w = uiTextWidth(text, (uint8_t)sz);
+        if (w > 0 && w <= maxW && sz * 14 <= barH - 4) {
+            titleSize = (uint8_t)sz;
+            totalW = w;
+            break;
+        }
+    }
+    if (totalW <= 0) {
+        resultUiText(rightX - maxW, 12, maxW, 52, text, 4, 2, RGB565_WHITE, bg);
+        return;
+    }
+
+    int16_t curX = (int16_t)(rightX - totalW);
+    const int16_t curY = (int16_t)((barH - titleSize * 14) / 2);
+    const int16_t drawY = curY > 4 ? curY : 4;
+
+    const char* p = text;
+    while (*p) {
+        char seg[64];
+        bool isPinyin = false;
+        size_t len = 0;
+        if (*p == '(') {
+            isPinyin = true;
+            while (*p && len + 1 < sizeof(seg)) {
+                seg[len++] = *p;
+                if (*p++ == ')') break;
+            }
+        } else {
+            while (*p && *p != '(' && len + 1 < sizeof(seg)) {
+                seg[len++] = *p++;
+            }
+        }
+        seg[len] = 0;
+        if (len > 0) {
+            uiDrawText(curX, drawY, titleSize, isPinyin ? cPinyin : RGB565_WHITE, bg, seg);
+            const int sw = uiTextWidth(seg, titleSize);
+            curX += (sw > 0 ? sw : 0);
+        }
+    }
+}
+
+void drawGalleryVolumeBar() {
+    const float ratio = audioGetVolume() / USER_MAX_VOLUME;
+    const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
+    const uint16_t cAccent = rgb565(255, 196, 54);  // 暖阳黄橙
+    const uint16_t cTrack = rgb565(22, 64, 92);
+    displayGfx().fillRect(0, GAL_VOL_Y, fill, GAL_VOL_H, cAccent);
+    if (fill < 480) {
+        displayGfx().fillRect(fill, GAL_VOL_Y, 480 - fill, GAL_VOL_H, cTrack);
+    }
+}
+
+void drawMiniVolumeBar() {
+    const float ratio = audioGetVolume() / USER_MAX_VOLUME;
+    const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
+    const uint16_t cAccent = rgb565(255, 196, 54);
+    const uint16_t cTrack = rgb565(12, 46, 62);
+    displayGfx().fillRect(0, 474, fill, 6, cAccent);
+    if (fill < 480) {
+        displayGfx().fillRect(fill, 474, 480 - fill, 6, cTrack);
+    }
+    s_volToastUntil = millis() + 1500;
+}
+
+void clearMiniVolumeBar(uint16_t bg) {
+    displayGfx().fillRect(0, 474, 480, 6, bg);
+    s_volToastUntil = 0;
+}
+
+void drawFirstBootGestureHint() {
+    const uint16_t bg = rgb565(24, 94, 122);
+    const uint16_t border = rgb565(255, 232, 110);
+    displayGfx().fillRoundRect(44, 424, 392, 44, 22, bg);
+    displayGfx().drawRoundRect(44, 424, 392, 44, 22, border);
+    resultUiText(60, 434, 360, 26, "← 划一划换鸟 →   ↑↓ 调音量", 2, 1, RGB565_WHITE, bg);
+}
+
+// 童趣明亮糖果胶囊操作栏（上排 3 彩色大胶囊：猜杭州鸟 / 森林合唱 / 轮播；下排 4 直观大按钮：◀ / 音- / 音+ / ▶）
+void drawGalleryOverlay() {
+    const uint16_t cBg = rgb565(18, 56, 82);       // 清爽明亮深晴空蓝
+    const uint16_t cQuiz = rgb565(236, 126, 36);   // 暖阳橙（猜鸟游戏）
+    const uint16_t cForest = rgb565(34, 158, 108); // 森林薄荷绿（森林合唱）
+    const uint16_t cRot = (s_playMode == PLAY_OFF) ? rgb565(84, 96, 110) : rgb565(26, 146, 178);
+    const uint16_t cNav = rgb565(34, 108, 152);    // 晴空蓝（左右/音量）
+    const uint16_t cBorder = rgb565(180, 236, 248);
+
+    displayGfx().fillRect(0, GAL_OVL_Y, 480, 480 - GAL_OVL_Y, cBg);
+    drawGalleryVolumeBar();
+
+    // 上排 3 个大彩色功能胶囊（152 x 86）
+    displayGfx().fillRoundRect(6, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cQuiz);
+    displayGfx().drawRoundRect(6, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cBorder);
+    resultUiText(14, GAL_TOP_ROW_Y + 24, 136, 40, "? 猜鸟", 3, 2, RGB565_WHITE, cQuiz);
+
+    displayGfx().fillRoundRect(164, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cForest);
+    displayGfx().drawRoundRect(164, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cBorder);
+    resultUiText(172, GAL_TOP_ROW_Y + 24, 136, 40, "♫ 合唱", 3, 2, RGB565_WHITE, cForest);
+
+    displayGfx().fillRoundRect(322, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cRot);
+    displayGfx().drawRoundRect(322, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cBorder);
+    resultUiText(328, GAL_TOP_ROW_Y + 24, 140, 40, playModeLabel(s_playMode), 3, 2, RGB565_WHITE, cRot);
+
+    // 下排 4 个超大直观按钮（112 x 100）：◀ | 音- | 音+ | ▶
+    const char* labels[4] = {"◀", "音-", "音+", "▶"};
+    for (int i = 0; i < 4; i++) {
+        const int x = 6 + i * 118;
+        displayGfx().fillRoundRect(x, GAL_BAR_Y, 112, GAL_BAR_H, 16, cNav);
+        displayGfx().drawRoundRect(x, GAL_BAR_Y, 112, GAL_BAR_H, 16, cBorder);
+        resultUiText(x + 8, GAL_BAR_Y + 30, 96, 42, labels[i], 3, 2, RGB565_WHITE, cNav);
+    }
+}
+
+void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
+    const uint16_t cStage = rgb565(16, 62, 82);   // 与花叔贴纸底色无缝融合
+    const uint16_t cTop = rgb565(24, 114, 144);   // 明快晴空青顶栏
+    displayGfx().fillScreen(cStage);
+    displayGfx().fillRect(0, 0, 480, GAL_TITLE_H, cTop);
+
+    // 1. 顶部独立标题栏（y=0..72）：左上常见度星星 ★★★ + 右侧特大号汉字(白)+拼音(淡黄)
+    chineseTextSetWeight(600);
+    const uint8_t rarity = galleryRarity(index);
+    resultUiText(12, 10, 112, 30, rarityStarsText(rarity), 2, 2, rgb565(255, 224, 64), cTop);
+    resultUiText(12, 42, 112, 22, rarityLabelText(rarity), 1, 1, rgb565(214, 246, 255), cTop);
+
+    drawTitleWithPinyinRightAligned(entry.zh, 468, 344, GAL_TITLE_H, cTop);
+    chineseTextSetWeight(400);
+
+    // 2. 下方居中 408x408 贴底极限满屏无边框花叔鸟贴纸
+    if (entry.hasSticker) {
+        uint16_t* pixels = (uint16_t*)heap_caps_malloc(
+            CACHE_STICKER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        const char* cacheName = entry.matchScientific[0] ? entry.matchScientific : entry.scientific;
+        if (pixels && cacheReadSticker(cacheName, pixels,
+                                       RESULT_STICKER_SOURCE_SIZE * RESULT_STICKER_SOURCE_SIZE)) {
+            drawScaledSticker(pixels, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
+        }
+        free(pixels);
+    }
+
+    if (s_overlayVisible) {
+        drawGalleryOverlay();
+    } else if (s_hintUntil && millis() < s_hintUntil) {
+        drawFirstBootGestureHint();
+    }
+    drawOnlineBadgeIfConnected();
+}
+
+// ---- 杭州专属 510 种鸟「猜猜我是谁」听声猜鸟小游戏 ----
+
+void drawQuizScreen() {
+    if (!s_quizRevealed) {
+        // 听声猜鸟态：清爽明快晴空蓝 + 超大暖阳橙问号
+        const uint16_t cSky = rgb565(22, 108, 146);
+        const uint16_t cOrange = rgb565(244, 142, 44);
+        const uint16_t cCard = rgb565(18, 86, 118);
+        displayGfx().fillScreen(cSky);
+
+        chineseTextSetWeight(600);
+        const uint8_t rarity = galleryRarity(s_quizIdx);
+        char clue[48];
+        snprintf(clue, sizeof(clue), "%s 杭州%s", rarityStarsText(rarity), rarityLabelText(rarity));
+        resultUiText(16, 18, 280, 32, clue, 2, 1, rgb565(255, 232, 110), cSky);
+
+        char score[32];
+        snprintf(score, sizeof(score), "已猜 %d 只", s_quizSolvedCount);
+        resultUiText(330, 18, 136, 32, score, 2, 1, RGB565_WHITE, cSky);
+
+        // 中央大号趣味圆牌问号
+        displayGfx().fillCircle(240, 210, 96, cOrange);
+        displayGfx().drawCircle(240, 210, 100, rgb565(255, 232, 110));
+        resultUiText(198, 152, 84, 110, "?", 5, 4, RGB565_WHITE, cOrange);
+
+        resultUiText(48, 332, 384, 38, "听声音，猜猜是哪种杭州鸟？", 2, 1, RGB565_WHITE, cSky);
+
+        displayGfx().fillRoundRect(76, 392, 328, 60, 30, cCard);
+        displayGfx().drawRoundRect(76, 392, 328, 60, 30, rgb565(160, 234, 248));
+        resultUiText(96, 408, 288, 32, "轻点屏幕 揭晓答案！", 2, 1, rgb565(255, 232, 110), cCard);
+        chineseTextSetWeight(400);
+    } else {
+        // 揭晓答案态：408x408 巨幅贴纸 + 淡黄高亮拼音鸟名 + 底部两个超大糖果按钮（下一只 / 回图鉴）
+        const uint16_t cStage = rgb565(16, 62, 82);
+        const uint16_t cTop = rgb565(34, 158, 108);  // 揭晓庆祝薄荷绿顶栏
+        displayGfx().fillScreen(cStage);
+        displayGfx().fillRect(0, 0, 480, GAL_TITLE_H, cTop);
+
+        chineseTextSetWeight(600);
+        resultUiText(12, 20, 104, 32, "揭晓啦!", 2, 1, rgb565(255, 232, 110), cTop);
+        drawTitleWithPinyinRightAligned(s_quizEntry.zh, 468, 350, GAL_TITLE_H, cTop);
+        chineseTextSetWeight(400);
+
+        if (s_quizEntry.hasSticker) {
+            uint16_t* pixels = (uint16_t*)heap_caps_malloc(
+                CACHE_STICKER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            const char* cacheName = s_quizEntry.matchScientific[0]
+                                        ? s_quizEntry.matchScientific : s_quizEntry.scientific;
+            if (pixels && cacheReadSticker(cacheName, pixels,
+                                           RESULT_STICKER_SOURCE_SIZE * RESULT_STICKER_SOURCE_SIZE)) {
+                drawScaledSticker(pixels, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
+            }
+            free(pixels);
+        }
+
+        // 底部两个超大糖果按钮：左 回图鉴 | 右 下一只 →
+        const uint16_t cBack = rgb565(34, 108, 152);
+        const uint16_t cNext = rgb565(236, 126, 36);
+        const uint16_t cBorder = rgb565(210, 244, 252);
+        displayGfx().fillRoundRect(16, 384, 214, 84, 16, cBack);
+        displayGfx().drawRoundRect(16, 384, 214, 84, 16, cBorder);
+        resultUiText(36, 408, 174, 38, "回图鉴", 3, 2, RGB565_WHITE, cBack);
+
+        displayGfx().fillRoundRect(250, 384, 214, 84, 16, cNext);
+        displayGfx().drawRoundRect(250, 384, 214, 84, 16, cBorder);
+        resultUiText(270, 408, 174, 38, "下一只 →", 3, 2, RGB565_WHITE, cNext);
+    }
+}
+
+void startNextHangzhouQuiz() {
+    const int nextIdx = galleryRandomHangzhouIndex(s_quizIdx);
+    if (nextIdx < 0 || !galleryLoadEntry(nextIdx, s_quizEntry)) {
+        showToast("未找到杭州鸟类题库");
+        return;
+    }
+    s_screen = SCREEN_QUIZ;
+    s_quizIdx = nextIdx;
+    s_quizRevealed = false;
+    s_overlayVisible = false;
+    s_volToastUntil = 0;
+
+    drawQuizScreen();
+
+    if (s_quizEntry.speciesIndex >= 0 && s_quizEntry.speciesIndex < SPECIES_COUNT) {
+        audioRestorePlayback();
+        audioSetRunning(true);
+        chorusSetSlot(s_quizEntry.speciesIndex + 1);
+        chorusSetMode(MODE_SOLO);
+        chorusSetEnabled(true);
+    }
+}
+
+// ---- 全屏沉浸「森林晨鸣 / 群鸟合唱」 ----
+
+void drawForestHeader() {
+    displayGfx().fillRect(0, 0, 480, GAL_TITLE_H, RGB565_BLACK);
+    chineseTextSetWeight(600);
+    resultUiText(14, 22, 136, 36, chorusDensityLabel(), 3, 2, RGB565_YELLOW, RGB565_BLACK);
+    const char* title = "森林晨鸣";
+    const uint16_t cAccent = 0xFD20;
+    int titleW = 0;
+    uint8_t titleSize = 4;
+    for (int sz = 5; sz >= 3; sz--) {
+        const int w = uiTextWidth(title, (uint8_t)sz);
+        if (w > 0 && w <= 310 && sz * 14 <= 68) {
+            titleSize = (uint8_t)sz;
+            titleW = w;
+            break;
+        }
+    }
+    if (titleW > 0) {
+        const int16_t tx = (int16_t)(468 - titleW);
+        const int16_t ty = (int16_t)((GAL_TITLE_H - titleSize * 14) / 2);
+        uiDrawText(tx, ty > 4 ? ty : 4, titleSize, cAccent, RGB565_BLACK, title);
+    } else {
+        resultUiText(156, 12, 312, 52, title, 4, 2, cAccent, RGB565_BLACK);
+    }
+    chineseTextSetWeight(400);
+    drawOnlineBadgeIfConnected();
+}
+
+void drawForestOverlay() {
+    const uint16_t cBg = rgb565(14, 22, 30);
+    const uint16_t cBtnBg = rgb565(28, 42, 56);
+    const uint16_t cPillBg = rgb565(34, 128, 92);
+    const uint16_t cRule = rgb565(255, 200, 72);
+    const uint16_t cText = RGB565_WHITE;
+
+    displayGfx().fillRect(0, GAL_OVL_Y, 480, 480 - GAL_OVL_Y, cBg);
+    drawGalleryVolumeBar();
+
+    displayGfx().fillRoundRect(8, GAL_TOP_ROW_Y, 224, GAL_TOP_ROW_H, 16, cPillBg);
+    displayGfx().drawRoundRect(8, GAL_TOP_ROW_Y, 224, GAL_TOP_ROW_H, 16, cRule);
+    char denLabel[40];
+    snprintf(denLabel, sizeof(denLabel), "氛围:%s", chorusDensityLabel());
+    resultUiText(14, GAL_TOP_ROW_Y + 24, 212, 42, denLabel, 3, 2, cText, cPillBg);
+
+    displayGfx().fillRoundRect(240, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cBtnBg);
+    displayGfx().drawRoundRect(240, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cRule);
+    resultUiText(246, GAL_TOP_ROW_Y + 24, 100, 42, "音-", 3, 2, cText, cBtnBg);
+
+    displayGfx().fillRoundRect(360, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cBtnBg);
+    displayGfx().drawRoundRect(360, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cRule);
+    resultUiText(366, GAL_TOP_ROW_Y + 24, 100, 42, "音+", 3, 2, cText, cBtnBg);
+
+    const char* top[3] = {"换一批", "图鉴", chorusEnabled() ? "暂停" : "播放"};
+    const int zw = 480 / 3;
+    for (int i = 0; i < 3; i++) {
+        const int x = i * zw;
+        const int w = (i == 2) ? 480 - x : zw;
+        displayGfx().fillRoundRect(x + 6, GAL_BAR_Y, w - 12, GAL_BAR_H, 16, cBtnBg);
+        displayGfx().drawRoundRect(x + 6, GAL_BAR_Y, w - 12, GAL_BAR_H, 16, cRule);
+        resultUiText(x + 12, GAL_BAR_Y + 30, w - 24, 42, top[i], 3, 2, cText, cBtnBg);
+    }
+}
+
+void drawForestScreen() {
+    displayGfx().fillScreen(RGB565_BLACK);
+    drawForestHeader();
+    galaxyInit(0, GAL_TITLE_H, 480, 480 - GAL_TITLE_H);
+    galaxyReset();
+    if (s_overlayVisible) {
+        drawForestOverlay();
+    }
+}
+
+void enterSynth() {
+    s_screen = SCREEN_SYNTH;
+    s_toastUntil = 0;
+    s_overlayVisible = false;
+    s_volToastUntil = 0;
+    galaxySetSpecies(-1);
+    audioRestorePlayback();
+    audioSetRunning(true);
+    chorusReshuffle();
+    chorusSetEnabled(true);
+    drawForestScreen();
+    Serial.println("dual: entered FULLSCREEN FOREST CHORUS mode");
+}
+
+void drawGalleryCurrent() {
+    const int total = galleryCount();
+    if (total <= 0) {
+        enterSynth();
+        showToast("TF 卡暂无贴纸，已进入森林晨鸣");
+        return;
+    }
+    if (s_galleryIdx < 0) s_galleryIdx = total - 1;
+    if (s_galleryIdx >= total) s_galleryIdx = 0;
+
+    CacheEntry entry;
+    if (!galleryLoadEntry(s_galleryIdx, entry)) {
+        enterSynth();
+        showToast("贴纸读取失败");
+        return;
+    }
+
+    s_galleryHasSynth = (entry.speciesIndex >= 0 && entry.speciesIndex < SPECIES_COUNT);
+    s_songDoneWaiting = false;
+    s_songDoneAtMs = 0;
+    drawGalleryScreen(entry, s_galleryIdx, total);
+
+    if (s_galleryHasSynth && s_playMode != PLAY_OFF) {
+        audioRestorePlayback();
+        audioSetRunning(true);
+        chorusSetSlot(entry.speciesIndex + 1);
+        chorusSetMode(MODE_SOLO);
+        chorusSetEnabled(true);
+        galaxySetSpecies(entry.speciesIndex);
+    } else {
+        chorusSetEnabled(false);
+        galaxySetSpecies(-1);
+    }
+}
+
+void enterGallery(int preferredSpeciesIndex = -1) {
+    if (galleryCount() <= 0) {
+        galleryRefresh();
+    }
+    if (galleryCount() <= 0) {
+        enterSynth();
+        showToast("TF 卡未找到 /birds 贴纸");
+        return;
+    }
+    if (preferredSpeciesIndex >= 0) {
+        const int found = galleryFindBySpeciesIndex(preferredSpeciesIndex);
+        if (found >= 0) s_galleryIdx = found;
+    }
+    s_screen = SCREEN_GALLERY;
+    s_toastUntil = 0;
+    drawGalleryCurrent();
+}
+
+void serviceRadarDuringIo() {
+    if (millis() - s_lastFrameMs < 100) return;
+    s_lastFrameMs = millis();
+    s_radarFrame++;
+    RadarState st;
+    st.phase = RadarPhase::REC;
+    st.window = 1;
+    st.maxWindows = 1;
+    st.frame = s_radarFrame;
+    st.detail = "正在聆听鸟叫...";
+    st.detailColor = rgb565(255, 224, 64);
+    radarUiDraw(st);
+}
+
+void runOnlineRadarIdentify() {
+    if (!httpBirdnetWifiConnected()) {
+        showToast("离线模式（连 iPhone 热点可识鸟）");
+        return;
+    }
+
+    s_screen = SCREEN_RADAR;
+    s_toastUntil = 0;
+    s_radarFrame = 0;
+    s_overlayVisible = false;
+
+    chorusSetEnabled(false);
+    audioSetRunning(false);
+    audioEnterSafeSilence();
+
+    radarUiReset();
+    {
+        RadarState st;
+        st.phase = RadarPhase::REC;
+        st.window = 1;
+        st.maxWindows = 1;
+        st.frame = 0;
+        st.detail = "正在录音 (3秒)...";
+        st.detailColor = rgb565(255, 224, 64);
+        radarUiDraw(st);
+    }
+
+    uint8_t* pcm = micWindowBuffer();
+    if (!pcm) {
+        audioRestorePlayback();
+        enterGallery();
+        showToast("PSRAM 录音缓冲不足");
+        return;
+    }
+    const size_t captured = micRecordWindow(MIC_SAMPLE_RATE, USER_RECORD_MS,
+                                            pcm, MIC_WINDOW_BYTES, serviceRadarDuringIo);
+    if (captured == 0) {
+        audioRestorePlayback();
+        enterGallery();
+        showToast("板载麦克风录音失败");
+        return;
+    }
+
+    {
+        RadarState st;
+        st.phase = RadarPhase::AI;
+        st.window = 1;
+        st.maxWindows = 1;
+        st.frame = ++s_radarFrame;
+        st.detail = "BirdNET 识别中...";
+        st.detailColor = rgb565(64, 224, 255);
+        radarUiDraw(st);
+    }
+
+    HttpIdentifyResult res;
+    const bool ok = httpBirdnetIdentify(pcm, captured, res);
+    if (!ok) {
+        audioRestorePlayback();
+        enterGallery();
+        showToast(res.error[0] ? res.error : "连接 BirdNET 后端失败", 2500);
+        return;
+    }
+
+    if (!res.found) {
+        audioRestorePlayback();
+        enterGallery();
+        showToast("未听清鸟叫，再试一次", 2200);
+        return;
+    }
+
+    CacheEntry entry;
+    httpBirdnetEnsureStickerCached(res, entry);
+
+    s_screen = SCREEN_RESULT;
+    resultUiDraw(entry, res.confidence, "点屏重测 / 按键回图鉴");
+    drawOnlineBadgeIfConnected();
+
+    s_resultHasSynth = (entry.speciesIndex >= 0 && entry.speciesIndex < SPECIES_COUNT);
+    audioRestorePlayback();
+    if (s_resultHasSynth) {
+        audioSetRunning(true);
+        audioSetVolume(USER_DEFAULT_VOLUME);
+        chorusSetSlot(entry.speciesIndex + 1);
+        chorusSetMode(MODE_SOLO);
+        chorusSetEnabled(true);
+        galaxySetSpecies(entry.speciesIndex);
+    } else {
+        chorusSetEnabled(false);
+        galaxySetSpecies(-1);
+    }
+}
+
+void handleGalleryTouch() {
+    if (httpBirdnetWifiConnected() && buttonsTakeTap(376, 0, 480, 64)) {
+        runOnlineRadarIdentify();
+        return;
+    }
+
+    // 1. 沉浸态：左右滑切鸟、上下滑调音量（不呼出面板）；轻点才呼出糖果操作栏
+    if (!s_overlayVisible) {
+        for (uint8_t i = 0; i < 3; i++) btnWasReleased(i);
+        const SwipeDir sw = buttonsTakeSwipe();
+        if (sw == SWIPE_LEFT) {
+            s_hintUntil = 0;
+            s_galleryIdx++;
+            drawGalleryCurrent();
+            return;
+        }
+        if (sw == SWIPE_RIGHT) {
+            s_hintUntil = 0;
+            s_galleryIdx--;
+            drawGalleryCurrent();
+            return;
+        }
+        if (sw == SWIPE_UP) {
+            s_hintUntil = 0;
+            adjustKidSafeVolume(0.10f);
+            drawMiniVolumeBar();
+            return;
+        }
+        if (sw == SWIPE_DOWN) {
+            s_hintUntil = 0;
+            adjustKidSafeVolume(-0.10f);
+            drawMiniVolumeBar();
+            return;
+        }
+        if (buttonsTakeTap(0, 0, 480, 480)) {
+            s_hintUntil = 0;
+            s_volToastUntil = 0;
+            s_overlayVisible = true;
+            s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+            drawGalleryOverlay();
+        }
+        return;
+    }
+
+    buttonsTakeSwipe();
+    for (uint8_t i = 0; i < 3; i++) btnWasReleased(i);
+
+    // 2. 操作栏已呼出：上排 3 彩色胶囊（? 猜鸟 | ♫ 合唱 | 轮播）
+    if (buttonsTakeTap(0, GAL_OVL_Y, 160, GAL_BAR_Y)) {
+        startNextHangzhouQuiz();
+        return;
+    }
+    if (buttonsTakeTap(160, GAL_OVL_Y, 320, GAL_BAR_Y)) {
+        s_overlayVisible = false;
+        enterSynth();
+        return;
+    }
+    if (buttonsTakeTap(320, GAL_OVL_Y, 480, GAL_BAR_Y)) {
+        s_playMode = (GalleryPlayMode)(((int)s_playMode + 1) % PLAY_MODE_COUNT);
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        drawGalleryCurrent();
+        return;
+    }
+
+    // 下排 4 大按钮：◀ | 音- | 音+ | ▶
+    if (buttonsTakeTap(0, GAL_BAR_Y, 120, 480)) {
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        s_galleryIdx--;
+        drawGalleryCurrent();
+        return;
+    }
+    if (buttonsTakeTap(120, GAL_BAR_Y, 240, 480)) {
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        adjustKidSafeVolume(-0.10f);
+        drawGalleryVolumeBar();
+        return;
+    }
+    if (buttonsTakeTap(240, GAL_BAR_Y, 360, 480)) {
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        adjustKidSafeVolume(0.10f);
+        drawGalleryVolumeBar();
+        return;
+    }
+    if (buttonsTakeTap(360, GAL_BAR_Y, 480, 480)) {
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        s_galleryIdx++;
+        drawGalleryCurrent();
+        return;
+    }
+
+    // 点击上方鸟图区域：立刻收起面板回到纯净大图
+    if (buttonsTakeTap(0, 0, 480, GAL_OVL_Y)) {
+        s_overlayVisible = false;
+        drawGalleryCurrent();
+        return;
+    }
+}
+
+void handleQuizTouch() {
+    for (uint8_t i = 0; i < 3; i++) btnWasReleased(i);
+    const SwipeDir sw = buttonsTakeSwipe();
+    if (sw == SWIPE_UP) {
+        adjustKidSafeVolume(0.10f);
+        drawMiniVolumeBar();
+        return;
+    }
+    if (sw == SWIPE_DOWN) {
+        adjustKidSafeVolume(-0.10f);
+        drawMiniVolumeBar();
+        return;
+    }
+    if (sw == SWIPE_LEFT) {
+        startNextHangzhouQuiz();
+        return;
+    }
+    if (sw == SWIPE_RIGHT) {
+        enterGallery();
+        return;
+    }
+
+    if (!s_quizRevealed) {
+        if (buttonsTakeTap(0, 0, 480, 480)) {
+            s_quizRevealed = true;
+            s_quizSolvedCount++;
+            drawQuizScreen();
+        }
+    } else {
+        if (buttonsTakeTap(0, 380, 240, 480)) {
+            enterGallery();
+            return;
+        }
+        if (buttonsTakeTap(240, 380, 480, 480) || buttonsTakeTap(0, 0, 480, 380)) {
+            startNextHangzhouQuiz();
+            return;
+        }
+    }
+}
+
+void handleSynthTouch() {
+    if (httpBirdnetWifiConnected() && buttonsTakeTap(376, 0, 480, 64)) {
+        runOnlineRadarIdentify();
+        return;
+    }
+
+    if (!s_overlayVisible) {
+        for (uint8_t i = 0; i < 3; i++) btnWasReleased(i);
+        const SwipeDir sw = buttonsTakeSwipe();
+        if (sw == SWIPE_LEFT || sw == SWIPE_RIGHT) {
+            chorusReshuffle();
+            drawForestScreen();
+            return;
+        }
+        if (sw == SWIPE_UP) {
+            adjustKidSafeVolume(0.10f);
+            drawMiniVolumeBar();
+            return;
+        }
+        if (sw == SWIPE_DOWN) {
+            adjustKidSafeVolume(-0.10f);
+            drawMiniVolumeBar();
+            return;
+        }
+        if (buttonsTakeTap(0, 0, 480, 480)) {
+            s_volToastUntil = 0;
+            s_overlayVisible = true;
+            s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+            drawForestOverlay();
+        }
+        return;
+    }
+
+    buttonsTakeSwipe();
+    for (uint8_t i = 0; i < 3; i++) btnWasReleased(i);
+
+    if (buttonsTakeTap(0, GAL_OVL_Y, 236, GAL_BAR_Y)) {
+        chorusSetDensity((chorusDensity() + 1) % 3);
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        drawForestHeader();
+        drawForestOverlay();
+        return;
+    }
+    if (buttonsTakeTap(236, GAL_OVL_Y, 356, GAL_BAR_Y)) {
+        adjustKidSafeVolume(-0.10f);
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        drawGalleryVolumeBar();
+        return;
+    }
+    if (buttonsTakeTap(356, GAL_OVL_Y, 480, GAL_BAR_Y)) {
+        adjustKidSafeVolume(0.10f);
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        drawGalleryVolumeBar();
+        return;
+    }
+    if (buttonsTakeTap(0, GAL_BAR_Y, 160, 480)) {
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        chorusReshuffle();
+        drawForestScreen();
+        return;
+    }
+    if (buttonsTakeTap(160, GAL_BAR_Y, 320, 480)) {
+        s_overlayVisible = false;
+        enterGallery();
+        return;
+    }
+    if (buttonsTakeTap(320, GAL_BAR_Y, 480, 480)) {
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        chorusSetEnabled(!chorusEnabled());
+        drawForestOverlay();
+        return;
+    }
+    if (buttonsTakeTap(0, 0, 480, GAL_OVL_Y)) {
+        s_overlayVisible = false;
+        drawForestScreen();
+        return;
+    }
+}
+
+void handleResultTouch() {
+    if (buttonsTakeTap(376, 0, 480, 64) || buttonsTakeTap(0, 184, 480, 400)) {
+        runOnlineRadarIdentify();
+        return;
+    }
+    if (buttonsTakeTap(0, 400, 480, 480)) {
+        enterGallery(chorusSpecies());
+        return;
+    }
+}
+
+void handlePhysicalButton() {
+    const bool down = (digitalRead(PIN_BTN) == LOW);
+    const uint32_t now = millis();
+    if (down && !s_hwDown) {
+        s_hwDown = true;
+        s_hwDownMs = now;
+    } else if (!down && s_hwDown) {
+        const uint32_t held = now - s_hwDownMs;
+        s_hwDown = false;
+        if (held < 40) return;
+        if (s_screen == SCREEN_RESULT) {
+            if (held >= 700) enterSynth();
+            else enterGallery(chorusSpecies());
+        } else {
+            runOnlineRadarIdentify();
+        }
+    }
+}
+}  // namespace
+
+void appDualModeSetup() {
+    pinMode(PIN_BTN, INPUT_PULLUP);
+    s_hwDown = (digitalRead(PIN_BTN) == LOW);
+
+    buttonsBegin();
+    cacheInit();
+    galleryInit();
+    httpBirdnetInit();
+
+    audioSetVolume(USER_DEFAULT_VOLUME);
+    s_hintUntil = millis() + 2600;  // 首次开机 2.6 秒手势轻引导
+
+    if (galleryCount() > 0) {
+        enterGallery();
+    } else {
+        enterSynth();
+    }
+}
+
+void appDualModeLoop() {
+    static bool s_prevWifi = false;
+    httpBirdnetTick();
+    buttonsUpdate();
+    handlePhysicalButton();
+
+    const bool wifiNow = httpBirdnetWifiConnected();
+    if (wifiNow != s_prevWifi) {
+        s_prevWifi = wifiNow;
+        if (s_screen == SCREEN_GALLERY) drawGalleryCurrent();
+        else if (s_screen == SCREEN_SYNTH) drawForestScreen();
+    }
+
+    if (s_toastUntil && millis() >= s_toastUntil) {
+        s_toastUntil = 0;
+        if (s_screen == SCREEN_SYNTH) drawForestScreen();
+        else if (s_screen == SCREEN_QUIZ) drawQuizScreen();
+        else if (s_screen == SCREEN_GALLERY) drawGalleryCurrent();
+    }
+
+    if (s_screen == SCREEN_GALLERY) {
+        if (s_galleryHasSynth && s_playMode != PLAY_OFF) chorusTick();
+        handleGalleryTouch();
+        if (s_hintUntil && millis() >= s_hintUntil) {
+            s_hintUntil = 0;
+            if (!s_overlayVisible) drawGalleryCurrent();
+        }
+        if (!s_overlayVisible && s_volToastUntil && millis() >= s_volToastUntil) {
+            clearMiniVolumeBar(rgb565(16, 62, 82));
+        }
+        if (s_overlayVisible && millis() >= s_overlayUntil) {
+            s_overlayVisible = false;
+            drawGalleryCurrent();
+        }
+        const uint32_t targetSongs = playModeTargetSongs(s_playMode);
+        const int total = galleryCount();
+        if (targetSongs > 0 && total > 1 && !s_toastUntil && s_galleryHasSynth && chorusEnabled()) {
+            if (!s_songDoneWaiting && chorusSoloCompletedSongs() >= targetSongs) {
+                s_songDoneWaiting = true;
+                s_songDoneAtMs = millis();
+            } else if (s_songDoneWaiting && millis() - s_songDoneAtMs >= 650) {
+                int nextIdx = (int)(esp_random() % (uint32_t)total);
+                if (nextIdx == s_galleryIdx) nextIdx = (s_galleryIdx + 1) % total;
+                s_galleryIdx = nextIdx;
+                drawGalleryCurrent();
+            }
+        }
+    } else if (s_screen == SCREEN_QUIZ) {
+        chorusTick();
+        handleQuizTouch();
+        if (s_volToastUntil && millis() >= s_volToastUntil) {
+            clearMiniVolumeBar(s_quizRevealed ? rgb565(16, 62, 82) : rgb565(22, 108, 146));
+        }
+    } else if (s_screen == SCREEN_SYNTH) {
+        chorusTick();
+        handleSynthTouch();
+        if (!s_overlayVisible && s_volToastUntil && millis() >= s_volToastUntil) {
+            clearMiniVolumeBar(RGB565_BLACK);
+        }
+        if (s_overlayVisible && millis() >= s_overlayUntil) {
+            s_overlayVisible = false;
+            drawForestScreen();
+        }
+        if (!s_toastUntil && !s_overlayVisible && millis() - s_lastFrameMs >= FRAME_INTERVAL_MS) {
+            s_lastFrameMs = millis();
+            galaxyFrame();
+            if (s_volToastUntil) drawMiniVolumeBar();
+        }
+    } else if (s_screen == SCREEN_RESULT) {
+        if (s_resultHasSynth) chorusTick();
+        handleResultTouch();
+        if (s_resultHasSynth && millis() - s_lastFrameMs >= FRAME_INTERVAL_MS) {
+            s_lastFrameMs = millis();
+            galaxyFrame();
+        }
+    }
+
+    delay(1);
+}

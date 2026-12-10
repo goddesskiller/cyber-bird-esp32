@@ -1,0 +1,30 @@
+{
+  "speciesMatch": {
+    "usageKey": 123456,
+    "scientificName": "Cuculus canorus",
+    "status": "ACCEPTED",
+    "rank": "SPECIES"
+  },
+  "pages": [
+    {
+      "offset": 0,
+      "limit": 300,
+      "count": 12,
+      "endOfRecords": true,
+      "results": [
+        {"eventDate":"2024-05-01","countryCode":"CN","decimalLatitude":31.23,"decimalLongitude":121.47,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-05-10","countryCode":"CN","decimalLatitude":31.23,"decimalLongitude":121.47,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-05-15","countryCode":"CN","decimalLatitude":30.8,"decimalLongitude":120.9,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-05-20","countryCode":"CN","decimalLatitude":39.9,"decimalLongitude":116.4,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-10-01","countryCode":"CN","decimalLatitude":22.5,"decimalLongitude":113.9,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-10-20","countryCode":"CN","decimalLatitude":25.0,"decimalLongitude":102.7,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-05-02","countryCode":"GB","decimalLatitude":51.5,"decimalLongitude":-0.1,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-05-04","countryCode":"GB","decimalLatitude":52.4,"decimalLongitude":-1.9,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-10-03","countryCode":"GB","decimalLatitude":53.4,"decimalLongitude":-2.9,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-10-10","countryCode":"GB","decimalLatitude":55.9,"decimalLongitude":-4.3,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-01-05","countryCode":"ES","decimalLatitude":40.4,"decimalLongitude":-3.7,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false},
+        {"eventDate":"2024-01-20","countryCode":"ES","decimalLatitude":41.4,"decimalLongitude":2.1,"license":"CC_BY_4_0","basisOfRecord":"HUMAN_OBSERVATION","occurrenceStatus":"PRESENT","hasGeospatialIssue":false}
+      ]
+    }
+  ]
+}

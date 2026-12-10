@@ -1,0 +1,13 @@
+{
+  "version": "v1.2.0",
+  "boards": [
+    {
+      "id": "waveshare-amoled-2-16",
+      "name": "微雪 ESP32-S3-Touch-AMOLED-2.16",
+      "chip": "esp32s3",
+      "chipFamily": "ESP32-S3",
+      "image": "lyrebird-waveshare-amoled-2-16.bin",
+      "imageOffset": 0
+    }
+  ]
+}
