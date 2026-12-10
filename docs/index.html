@@ -180,11 +180,14 @@
       <div class="badge">Waveshare ESP32-S3-Touch-AMOLED-2.16 · 一板多玩</div>
       <h1>赛博鸟叫 &amp; 赛博鱼缸 · 在线烧录中心</h1>
       <p class="sub">
-        同一块微雪 2.16 寸 AMOLED 开发板，随时通过 Chrome / Edge 一键切换烧录不同固件，想玩哪个刷哪个！
+        同一块微雪 2.16 寸 AMOLED（16MB Flash）开发板，支持<b>单选 1 个固件</b>，或<b>同时多选 2 个固件烧录为 A/B 双系统</b>，在板子上 3 秒一键切换！
       </p>
     </div>
 
-    <!-- 步骤 1：选择要烧录的固件 -->
+    <!-- 步骤 1：选择 1 个或 2 个固件（支持同时双系统烧录） -->
+    <div style="text-align:center;font-size:13px;color:var(--yellow);margin-bottom:10px;font-weight:700;">
+      提示：点选 1 张卡片 = 单系统烧录；点选 2 张卡片 = 同时烧录 A/B 双系统（最多同时选 2 个）
+    </div>
     <div class="fw-grid" id="fw-grid">
       <div class="fw-card active" data-id="bird" data-manifest="./firmware/manifest-bird.json" data-name="赛博鸟叫 · 浙江/杭州儿童版">
         <div class="check-dot">✓</div>
@@ -232,6 +235,16 @@
       </div>
     </div>
 
+    <!-- 开发板双系统切换方法说明 -->
+    <div class="card" id="notes-dual" style="border-color:rgba(255,232,110,0.45);background:#153d54;">
+      <h2>开发板上「双系统 3 秒切换」方法（同时烧录 2 个固件时生效）</h2>
+      <ol>
+        <li><b>从「赛博鱼缸」切换到另一系统（赛博鸟叫 / 另一鱼缸）</b>：在鱼缸界面点底部设置齿轮 → 进入 <b>高级设置（Advanced）</b> → 点击 <b>切换 A/B 系统</b>，鱼缸会自动保存存档并在 3 秒内重启进入另一系统。</li>
+        <li><b>从「赛博鸟叫」切换回「赛博鱼缸」</b>：在赛博鸟叫任意界面，<b>长按开发板上的实体按键（GPIO18）约 2 秒</b>，屏幕弹出 <code>正在切换到另一系统...</code> 后自动重启回到赛博鱼缸！</li>
+        <li><b>互不干扰</b>：两个系统各自独立运行在 16MB Flash 的 <code>ota_0</code>（Slot A）与 <code>ota_1</code>（Slot B）分区，鱼缸存档存在 NVS、鸟类贴纸存在 TF 卡，来回切换永不丢数据。</li>
+      </ol>
+    </div>
+
     <!-- 动态说明区 -->
     <div class="card" id="notes-bird">
       <h2>赛博鸟叫 · 上手提示</h2>
@@ -259,23 +272,74 @@
   </div>
 
   <script>
-    const cards = document.querySelectorAll(".fw-card");
+    const cards = Array.from(document.querySelectorAll(".fw-card"));
     const installer = document.getElementById("installer");
     const selectedName = document.getElementById("selected-name");
     const notesBird = document.getElementById("notes-bird");
     const notesTank = document.getElementById("notes-tank");
 
+    // 默认选中：赛博鸟叫 + 赛博鱼缸（多鱼缸版）双系统，用户可自由点选 1 个或任意 2 个！
+    let selected = ["bird", "tank-marine"];
+
+    const MANIFEST_MAP = {
+      "bird": {
+        url: "./firmware/manifest-bird.json",
+        label: "单系统：赛博鸟叫 · 浙江/杭州儿童版"
+      },
+      "tank-marine": {
+        url: "./firmware/manifest-tank-marine.json",
+        label: "单系统：赛博鱼缸（多鱼缸版）"
+      },
+      "tank-freshwater": {
+        url: "./firmware/manifest-tank-freshwater.json",
+        label: "单系统：赛博鱼缸（海水原版）"
+      },
+      "bird+tank-marine": {
+        url: "./firmware/manifest-dual-bird-marine.json",
+        label: "A/B 双系统：赛博鱼缸（多鱼缸版） + 赛博鸟叫"
+      },
+      "bird+tank-freshwater": {
+        url: "./firmware/manifest-dual-bird-freshwater.json",
+        label: "A/B 双系统：赛博鱼缸（海水原版） + 赛博鸟叫"
+      },
+      "tank-freshwater+tank-marine": {
+        url: "./firmware/manifest-dual-marine-freshwater.json",
+        label: "A/B 双系统：赛博鱼缸（海水原版） + 赛博鱼缸（多鱼缸版）"
+      }
+    };
+
+    function syncUI() {
+      cards.forEach((c) => {
+        c.classList.toggle("active", selected.includes(c.dataset.id));
+      });
+      const key = [...selected].sort().join("+");
+      const cfg = MANIFEST_MAP[key];
+      if (cfg) {
+        installer.setAttribute("manifest", cfg.url);
+        selectedName.textContent = cfg.label;
+      }
+      notesBird.style.display = selected.includes("bird") ? "block" : "none";
+      notesTank.style.display = (selected.includes("tank-marine") || selected.includes("tank-freshwater")) ? "block" : "none";
+    }
+
     cards.forEach((card) => {
       card.addEventListener("click", () => {
-        cards.forEach((c) => c.classList.remove("active"));
-        card.classList.add("active");
-        installer.setAttribute("manifest", card.dataset.manifest);
-        selectedName.textContent = card.dataset.name;
-        const isBird = card.dataset.id === "bird";
-        notesBird.style.display = isBird ? "block" : "none";
-        notesTank.style.display = isBird ? "none" : "block";
+        const id = card.dataset.id;
+        if (selected.includes(id)) {
+          if (selected.length > 1) {
+            selected = selected.filter((x) => x !== id);
+          }
+        } else {
+          if (selected.length >= 2) {
+            selected.shift(); // 已选 2 个时再点第 3 个，自动替换最早选中的那个
+          }
+          selected.push(id);
+        }
+        syncUI();
       });
     });
+
+    syncUI();
   </script>
 </body>
 </html>

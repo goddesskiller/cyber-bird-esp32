@@ -49,6 +49,8 @@ jobs:
           IMAGE="cyber-bird-waveshare-2-16.bin"
           VERSION="v1.0-${GITHUB_SHA::7}"
 
+          cp "$BUILD/firmware.bin" "out-bird/bird-app.bin"
+
           python -m esptool --chip esp32s3 merge_bin \
             -o "out-bird/$IMAGE" \
             --flash_mode qio --flash_freq 80m --flash_size 16MB \
@@ -173,13 +175,64 @@ jobs:
           name: firmware-tank-freshwater
           path: docs/firmware/tank-freshwater
 
-      - name: Assemble Manifests & Shared Tank Model
+      - name: Assemble Single & Dual-Boot Manifests + Shared Tank Model
         run: |
           mkdir -p docs/firmware/tank-shared
           cp cyber-tank-marine/model/out/model_q4.bin docs/firmware/tank-shared/model_q4.bin
           mv docs/firmware/bird/manifest-bird.json docs/firmware/manifest-bird.json
           mv docs/firmware/tank-marine/manifest-tank-marine.json docs/firmware/manifest-tank-marine.json
           mv docs/firmware/tank-freshwater/manifest-tank-freshwater.json docs/firmware/manifest-tank-freshwater.json
+
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          fw = Path("docs/firmware")
+          ver = "v1.0-${GITHUB_SHA::7}"
+
+          # 读取鱼缸 manifest 中的 bootloader / partition-table / app 文件名
+          def load_tank_parts(manifest_path):
+              m = json.loads(manifest_path.read_text())
+              parts = m["builds"][0]["parts"]
+              by_off = {p["offset"]: p["path"] for p in parts}
+              return by_off
+
+          marine = load_tank_parts(fw / "manifest-tank-marine.json")
+          fresh = load_tank_parts(fw / "manifest-tank-freshwater.json")
+
+          def write_dual(filename, name, slot_a_parts, slot_b_path):
+              parts = [
+                  {"path": slot_a_parts[0x0], "offset": 0x0},
+                  {"path": slot_a_parts[0x8000], "offset": 0x8000},
+                  {"path": slot_a_parts[0x10000], "offset": 0x10000},
+                  {"path": "tank-shared/model_q4.bin", "offset": 0x290000},
+                  {"path": slot_b_path, "offset": 0xAA0000},
+              ]
+              manifest = {
+                  "name": name,
+                  "version": ver,
+                  "new_install_prompt_erase": True,
+                  "builds": [{"chipFamily": "ESP32-S3", "parts": parts}],
+              }
+              (fw / filename).write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+              print("Generated dual manifest:", filename)
+
+          # 组合 1: 赛博鱼缸(多鱼缸版) + 赛博鸟叫
+          write_dual("manifest-dual-bird-marine.json",
+                     "双系统: 赛博鱼缸(多鱼缸版) + 赛博鸟叫",
+                     marine, "bird/bird-app.bin")
+
+          # 组合 2: 赛博鱼缸(海水原版) + 赛博鸟叫
+          write_dual("manifest-dual-bird-freshwater.json",
+                     "双系统: 赛博鱼缸(海水原版) + 赛博鸟叫",
+                     fresh, "bird/bird-app.bin")
+
+          # 组合 3: 赛博鱼缸(海水原版) + 赛博鱼缸(多鱼缸版)
+          write_dual("manifest-dual-marine-freshwater.json",
+                     "双系统: 赛博鱼缸(海水原版) + 赛博鱼缸(多鱼缸版)",
+                     fresh, marine[0x10000])
+          PY
+
           ls -lh docs/firmware/ docs/firmware/bird/ docs/firmware/tank-marine/ docs/firmware/tank-freshwater/ docs/firmware/tank-shared/
 
       - uses: actions/configure-pages@v5

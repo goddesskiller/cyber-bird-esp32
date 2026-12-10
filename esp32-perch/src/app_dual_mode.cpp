@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -893,12 +894,35 @@ void handleResultTouch() {
     }
 }
 
+// A/B 双系统切换：长按实体键 GPIO18 约 2 秒，一键切到另一槽位（如赛博鱼缸）并重启
+void switchToOtherSystem() {
+    const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+    esp_app_desc_t desc;
+    if (!other || esp_ota_get_partition_description(other, &desc) != ESP_OK) {
+        showToast("未检测到另一系统（单系统固件）", 2000);
+        return;
+    }
+    chorusSetEnabled(false);
+    audioSetRunning(false);
+    showToast("正在切换到另一系统...", 3000);
+    if (esp_ota_set_boot_partition(other) == ESP_OK) {
+        delay(250);
+        esp_restart();
+    } else {
+        showToast("切换系统失败", 2000);
+    }
+}
+
 void handlePhysicalButton() {
     const bool down = (digitalRead(PIN_BTN) == LOW);
     const uint32_t now = millis();
     if (down && !s_hwDown) {
         s_hwDown = true;
         s_hwDownMs = now;
+    } else if (down && s_hwDown && (now - s_hwDownMs >= 1800)) {
+        // 长按 GPIO18 满 1.8 秒立刻触发双系统切换（无需松手等待）
+        s_hwDown = false;
+        switchToOtherSystem();
     } else if (!down && s_hwDown) {
         const uint32_t held = now - s_hwDownMs;
         s_hwDown = false;
@@ -914,6 +938,9 @@ void handlePhysicalButton() {
 }  // namespace
 
 void appDualModeSetup() {
+    // 若作为双系统从 ota_1 启动，立刻向 bootloader 确认当前固件有效，防止回滚
+    esp_ota_mark_app_valid_cancel_rollback();
+
     pinMode(PIN_BTN, INPUT_PULLUP);
     s_hwDown = (digitalRead(PIN_BTN) == LOW);
 
