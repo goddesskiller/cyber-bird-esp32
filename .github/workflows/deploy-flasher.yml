@@ -136,7 +136,7 @@ jobs:
           manifest = {
               "name": title,
               "version": version,
-              "new_install_prompt_erase": true,
+              "new_install_prompt_erase": True,
               "builds": [{"chipFamily": "ESP32-S3", "parts": parts}],
           }
           (out / f"manifest-{tank_id}.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
