@@ -18313,6 +18313,7 @@ static int shp_tap(const tank_t *t, float x, float y) {
             g_shp_reef_page = (g_shp_reef_page + 1) % 6;
             g_shp_reef_pick = 0;
             g_shp_fish_sell_arm = -1;
+            tank_emit(TEV_WHEEL_TICK, -1);
             return SHOP_TAP_KEPT;
         }
         /* Row 1: Tank type & live rock style switch pills */
@@ -18354,6 +18355,7 @@ static int shp_tap(const tank_t *t, float x, float y) {
                 if (x >= bx - 4 && x < bx + RFM_CW + 4 && y >= by - 4 && y < by + RFM_CH + 4) {
                     g_shp_reef_pick = i;
                     g_shp_fish_sell_arm = -1;
+                    tank_emit(TEV_WHEEL_TICK, -1);
                     return SHOP_TAP_KEPT;
                 }
             }
@@ -18395,6 +18397,7 @@ static int shp_tap(const tank_t *t, float x, float y) {
                 int bx = RFM_GX + col * (RFM_CW + RFM_GAP), by = RFM_GY + row * (RFM_CH + RFM_GAP);
                 if (x >= bx - 4 && x < bx + RFM_CW + 4 && y >= by - 4 && y < by + RFM_CH + 4) {
                     g_shp_reef_pick = i;
+                    tank_emit(TEV_WHEEL_TICK, -1);
                     return SHOP_TAP_KEPT;
                 }
             }
@@ -18421,6 +18424,7 @@ static int shp_tap(const tank_t *t, float x, float y) {
             int bx = RFM_GX + col * (RFM_CW + RFM_GAP), by = RFM_GY + row * (RFM_CH + RFM_GAP);
             if (x >= bx - 4 && x < bx + RFM_CW + 4 && y >= by - 4 && y < by + RFM_CH + 4) {
                 g_shp_reef_pick = j;
+                tank_emit(TEV_WHEEL_TICK, -1);
                 return SHOP_TAP_KEPT;
             }
         }

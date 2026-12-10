@@ -1,5 +1,6 @@
 #include "reef.h"
 #include "progression.h"
+#include "tank_events.h"
 #include <string.h>
 
 #define REEF_BLOB_KEY   "reef"
@@ -321,6 +322,7 @@ void reef_set_wave_mode(int mode) {
     if (!s_loaded) reef_load();
     if (mode < 0 || mode >= REEF_WAVE_N) return;
     s_wave_mode = (uint8_t)mode;
+    tank_emit(TEV_WHEEL_TICK, -1);
     reef_save();
 }
 
@@ -339,6 +341,7 @@ void reef_set_light_mode(int mode) {
     if (mode < 0 || mode >= REEF_LIGHT_N) return;
     if (!reef_allows_actinic() && mode == REEF_LIGHT_ACTINIC) return;
     s_light_mode = (uint8_t)mode;
+    tank_emit(mode == REEF_LIGHT_ACTINIC ? TEV_LIGHT_ON : TEV_LIGHT_OFF, -1);
     reef_save();
 }
 
@@ -363,6 +366,7 @@ void reef_set_tank_type(int type) {
     s_water.ph     = reef_water_ideal_ph();
     s_water.temp_c = reef_water_ideal_temp();
     if (reef_is_marine()) s_water.salinity = 1.025f;
+    tank_emit(TEV_WHEEL_TICK, -1);
     reef_save();
 }
 
@@ -376,6 +380,7 @@ void reef_set_rock_style(int style) {
     if (style < 0 || style >= ROCK_STYLE_N) return;
     if (!reef_allows_rock() && style != ROCK_NONE) return;
     s_rock_style = (uint8_t)style;
+    tank_emit(TEV_WHEEL_TICK, -1);
     reef_save();
 }
 
@@ -483,6 +488,7 @@ void reef_toggle_place(int kind) {
     if (!s_loaded) reef_load();
     if (kind < 0 || kind >= REEF_KIND_N || !s_slots[kind].owned) return;
     s_slots[kind].placed = !s_slots[kind].placed;
+    tank_emit(s_slots[kind].placed ? TEV_PLOP : TEV_WHEEL_TICK, -1);
     reef_save();
 }
 
@@ -490,6 +496,7 @@ void reef_next_color(int kind) {
     if (!s_loaded) reef_load();
     if (kind < 0 || kind >= REEF_KIND_N || !s_slots[kind].owned) return;
     s_slots[kind].color = (uint8_t)((s_slots[kind].color + 1) % REEF_COLOR_N);
+    tank_emit(TEV_WHEEL_TICK, -1);
     reef_save();
 }
 
@@ -537,6 +544,7 @@ void reef_drag_end(void) {
     if (s_drag_kind >= 0) {
         s_drag_kind = -1;
         s_drag_down = false;
+        tank_emit(TEV_PLOP, -1);
         reef_save();
     }
 }
@@ -590,6 +598,7 @@ void reef_crit_toggle(int kind) {
     if (!s_loaded) reef_load();
     if (kind < 0 || kind >= MCRIT_KIND_N || !s_crits[kind].owned) return;
     s_crits[kind].active = !s_crits[kind].active;
+    tank_emit(s_crits[kind].active ? TEV_PLOP : TEV_WHEEL_TICK, -1);
     reef_save();
 }
 
@@ -722,6 +731,7 @@ void reef_water_change(void) {
     if (reef_is_marine()) s_water.salinity += (1.025f - s_water.salinity) * 0.65f;
     s_water.temp_c += (reef_water_ideal_temp() - s_water.temp_c) * 0.50f;
     if (s_quest_prog[2] < (float)REEF_QUESTS[2].target) s_quest_prog[2] += 1.0f;
+    tank_emit(TEV_PLOP, -1);
     reef_save();
 }
 
@@ -731,6 +741,7 @@ void reef_water_topoff(void) {
     s_water.ph = reef_water_ideal_ph();
     s_water.temp_c = reef_water_ideal_temp();
     if (s_quest_prog[2] < (float)REEF_QUESTS[2].target) s_quest_prog[2] += 1.0f;
+    tank_emit(TEV_PLOP, -1);
     reef_save();
 }
 

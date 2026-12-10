@@ -2457,7 +2457,7 @@ static void tank_task(void *arg) {
                   }
               } else {
                   ESP_LOGW(TAG, "advanced: no valid firmware in other OTA slot");
-                  audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE);
+                  audio_port_play(SND_ERROR, AUDIO_PITCH_ONE);
               }
           }
           else if (a == ADV_ACT_FIT) { adv_save(a); audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE);
@@ -2545,29 +2545,32 @@ static void tank_task(void *arg) {
                         (e == 1) ? reef_equip_buy(&tank, REEF_EQUIP_SKIMMER) :
                         (e == 2) ? reef_buy_color_food(&tank) :
                         (e == 3) ? reef_buy_coral_elem(&tank) : false;
-              if (ok) audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE);
+              if (ok) audio_port_play((e <= 1) ? SND_MILESTONE : SND_PLOP, (e <= 1) ? AUDIO_PITCH_ONE : 300);
+              else audio_port_play(SND_ERROR, AUDIO_PITCH_ONE);
           } else if (r >= SHOP_TAP_REEF_QUEST) {
               int q = r - SHOP_TAP_REEF_QUEST;
               bool ok = (q == REEF_QUEST_N) ? reef_pearl_collect(&tank) : reef_quest_claim(&tank, q);
-              if (ok) audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE);
+              if (ok) audio_port_play(SND_CRAB_COIN, (q == REEF_QUEST_N) ? 315 : 285);
           } else if (r == SHOP_TAP_REEF_BIO) {
-              if (reef_water_add_bio(&tank)) audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE);
+              if (reef_water_add_bio(&tank)) audio_port_play(SND_PLOP, 310);
+              else audio_port_play(SND_ERROR, AUDIO_PITCH_ONE);
           } else if (r >= SHOP_TAP_SELL_FISH) {
               int fi = r - SHOP_TAP_SELL_FISH;
-              if (progression_sell_fish(&tank, fi)) { audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE); ESP_LOGI(TAG, "shop: sold fish %d", fi); }
+              if (progression_sell_fish(&tank, fi)) { audio_port_play(SND_CRAB_COIN, AUDIO_PITCH_ONE); ESP_LOGI(TAG, "shop: sold fish %d", fi); }
           } else if (r >= SHOP_TAP_REEF_FRAG) {
               int kind = r - SHOP_TAP_REEF_FRAG;
-              if (reef_frag(&tank, kind)) { audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE); ESP_LOGI(TAG, "shop: coral %d fragged for +%d SD", kind, reef_frag_value(kind)); }
+              if (reef_frag(&tank, kind)) { audio_port_play(SND_SNIP, 275); audio_port_play(SND_CRAB_COIN, 295); ESP_LOGI(TAG, "shop: coral %d fragged for +%d SD", kind, reef_frag_value(kind)); }
           } else if (r >= SHOP_TAP_MCRIT_BUY) {
               int kind = r - SHOP_TAP_MCRIT_BUY;
-              if (reef_crit_buy(&tank, kind)) { audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE); ESP_LOGI(TAG, "shop: marine critter %d unlocked", kind); }
+              if (reef_crit_buy(&tank, kind)) { audio_port_play(SND_ARRIVAL, 285); ESP_LOGI(TAG, "shop: marine critter %d unlocked", kind); }
           } else if (r >= SHOP_TAP_REEF_DRAG) {
               int kind = r - SHOP_TAP_REEF_DRAG;
               touch_port_show_shop(false);
+              audio_port_play(SND_CARD_OPEN, 280);
               reef_drag_begin(kind);
           } else if (r >= SHOP_TAP_REEF_BUY) {
               int kind = r - SHOP_TAP_REEF_BUY;
-              if (reef_buy(&tank, kind)) { audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE); ESP_LOGI(TAG, "shop: reef coral %d unlocked and placed", kind); }
+              if (reef_buy(&tank, kind)) { audio_port_play(SND_PLOP, AUDIO_PITCH_ONE); audio_port_play(SND_CONFIRM, 275); ESP_LOGI(TAG, "shop: reef coral %d unlocked and placed", kind); }
           } else if (r >= SHOP_TAP_BG_USE) {                            /* a background switched to (0.4.1): the shop stays up, the row says IN USE;
                                                                            the tank bakes it when the shop closes (render_tank sees bg_now) */
               int bg = r - SHOP_TAP_BG_USE;
