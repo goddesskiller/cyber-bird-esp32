@@ -2464,6 +2464,43 @@ static void tank_task(void *arg) {
               const touch_fit_t *f = adv_touch_fit(), *g = adv_touch_fit_at(tank.orient_q); const touch_cal_t *k = adv_touch_cal();
               ESP_LOGI(TAG, "advanced: touch %s (upright x %.3f %+.1f, y %.3f %+.1f; this way up (%d) x %.3f %+.1f, y %.3f %+.1f; %d sitting%s)",
                        k->n == 0 ? "back to the board's own map" : "map kept", f->ax, f->bx, f->ay, f->by, tank.orient_q, g->ax, g->bx, g->ay, g->by, k->n, k->n == 1 ? "" : "s"); } }
+#ifdef CONFIG_POCKET_TANK_SQUARE
+        {
+            static bool s_key3_init = false;
+            static int64_t s_key3_down_us = 0;
+            if (!s_key3_init) {
+                gpio_config_t kc = {
+                    .pin_bit_mask = 1ULL << S_PIN_KEY3,
+                    .mode = GPIO_MODE_INPUT,
+                    .pull_up_en = GPIO_PULLUP_ENABLE,
+                    .pull_down_en = GPIO_PULLDOWN_DISABLE,
+                    .intr_type = GPIO_INTR_DISABLE,
+                };
+                gpio_config(&kc);
+                s_key3_init = true;
+            }
+            if (gpio_get_level(S_PIN_KEY3) == 0) {
+                const int64_t now_key_us = esp_timer_get_time();
+                if (s_key3_down_us == 0) s_key3_down_us = now_key_us;
+                else if (now_key_us - s_key3_down_us >= 1800000LL) {
+                    s_key3_down_us = 0;
+                    const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+                    esp_app_desc_t desc;
+                    if (other && esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+                        ESP_LOGI(TAG, "key3(GPIO18) long-press: switching A/B boot partition to %s (%s)", other->label, desc.version);
+                        audio_port_play(SND_CONFIRM, AUDIO_PITCH_ONE);
+                        progression_save(&tank);
+                        if (esp_ota_set_boot_partition(other) == ESP_OK) {
+                            vTaskDelay(pdMS_TO_TICKS(180));
+                            esp_restart();
+                        }
+                    }
+                }
+            } else {
+                s_key3_down_us = 0;
+            }
+        }
+#endif
         adv_tick(dt);
         guard_tick(&tank, dt, clock_port_now_unix(), !tank_light_off(&tank));
         {
