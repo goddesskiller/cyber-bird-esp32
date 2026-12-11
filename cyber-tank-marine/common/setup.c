@@ -1064,7 +1064,7 @@ int setup_hit(float x, float y) {
     if (s_marine_pick && page_is_body()) {
         if (in_box(x, y, MR_X + MR_W - 68, MR_Y + 8, 58, 26, 8)) return SETUP_HIT_MARINE_CLOSE;
         if (in_box(x, y, MR_X + MR_W - 144, MR_Y + 8, 70, 26, 8)) {
-            s_marine_page = (s_marine_page + 1) % 2;
+            s_marine_page = (s_marine_page + 1) % 3;
             return 0;
         }
         int base = 1 + s_marine_page * 8;
@@ -2396,8 +2396,9 @@ static void render_setup_in(const tank_t *t, uint16_t *fb, int stride, double cl
             render_rect(fb, stride, MR_X, MR_Y, MR_W, MR_H, 0x05161c);
             render_rect_edge(fb, stride, MR_X, MR_Y, MR_W, MR_H, C_EDGE);
             render_rect_edge(fb, stride, MR_X + 1, MR_Y + 1, MR_W - 2, MR_H - 2, C_DIM);
-            render_text(fb, stride, MR_X + 14, MR_Y + 12, 2, C_TEXT, s_marine_page == 0 ? "名贵鱼种 1/2 (16种)" : "名贵鱼种 2/2 (16种)");
-            render_button(fb, stride, MR_X + MR_W - 144, MR_Y + 8, 70, 26, 0x0e2a34, C_EDGE, s_marine_page == 0 ? "下一页>" : "<上一页", 2);
+            char mhdr[40]; snprintf(mhdr, sizeof mhdr, "名贵鱼种 %d/3 (24种)", s_marine_page + 1);
+            render_text(fb, stride, MR_X + 14, MR_Y + 12, 2, C_TEXT, mhdr);
+            render_button(fb, stride, MR_X + MR_W - 144, MR_Y + 8, 70, 26, 0x0e2a34, C_EDGE, s_marine_page < 2 ? "下一页>" : "<第一页", 2);
             render_button(fb, stride, MR_X + MR_W - 68, MR_Y + 8, 58, 26, C_KEY, C_DIM, "关闭", 2);
             const fish_t *cf = &t->fish[page_fish()];
             int base = 1 + s_marine_page * 8;

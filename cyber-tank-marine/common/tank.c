@@ -231,7 +231,8 @@ const char *const PATTERN_NAMES[PATTERN_N] = { "条纹", "面罩纹", "眼带纹
 const char *const GENE_NAMES[GENE_N]       = { "体型", "鱼鳍", "花纹", "体色", "纹色" };
 const char *const SPECIES_NAMES[FISH_SP_N] = {
     "自定义", "小丑鱼", "蓝吊", "黄金吊", "火焰神仙", "人字蝶", "蓝魔鬼", "皇后神仙", "三间火箭",
-    "黑冰小丑", "粉蓝吊", "紫吊", "雷达虾虎", "宝莲灯", "七彩神仙", "蓝六间", "黄王子"
+    "黑冰小丑", "粉蓝吊", "紫吊", "雷达虾虎", "宝莲灯", "七彩神仙", "蓝六间", "黄王子",
+    "孔雀鱼", "半月斗鱼", "埃及神仙", "中国斗鱼", "白云金丝", "蓝阿里", "射水鱼", "潜水艇河豚"
 };
 
 void tank_apply_species(fish_t *f, int sp) {
@@ -336,6 +337,54 @@ void tank_apply_species(fish_t *f, int sp) {
         f->shape = SHAPE_CLASSIC; f->fins = FINS_CLASSIC; f->pattern = PATTERN_SOLID;
         tank_set_body(f, BODY_LEN[SHAPE_CLASSIC] * 1.02f, BODY_DEP[SHAPE_CLASSIC] * 0.98f);
         tank_set_fin_len(f, 0, 0.92f); tank_set_fin_len(f, 1, 0.94f); tank_set_fin_len(f, 2, 0.0f);
+        break;
+    case FISH_SP_GUPPY:      /* 孔雀鱼: 莫斯科蓝礼服体 + 霓虹红橙大扇尾 */
+        f->color = 0x2668e8; f->fin = 0xff4226; f->accent = 0xffd430;
+        f->shape = SHAPE_SLENDER; f->fins = FINS_VEIL; f->pattern = PATTERN_SOLID;
+        tank_set_body(f, BODY_LEN[SHAPE_SLENDER] * 0.86f, BODY_DEP[SHAPE_SLENDER] * 0.96f);
+        tank_set_fin_len(f, 0, 1.38f); tank_set_fin_len(f, 1, 1.05f); tank_set_fin_len(f, 2, 0.80f);
+        break;
+    case FISH_SP_BETTA:      /* 半月斗鱼: 宝蓝金属身 + 飘逸猩红超大纱尾与背腹鳍 */
+        f->color = 0x1c4ce0; f->fin = 0xe81e3c; f->accent = 0x52c8ff;
+        f->shape = SHAPE_SLENDER; f->fins = FINS_VEIL; f->pattern = PATTERN_SOLID;
+        tank_set_body(f, BODY_LEN[SHAPE_SLENDER] * 0.96f, BODY_DEP[SHAPE_SLENDER] * 1.04f);
+        tank_set_fin_len(f, 0, 1.55f); tank_set_fin_len(f, 1, 1.38f); tank_set_fin_len(f, 2, 1.32f);
+        break;
+    case FISH_SP_ANGELFISH:  /* 埃及神仙: 银白高挑菱形身 + 4道漆黑竖纹 + 高耸背腹鳍 */
+        f->color = 0xdce6f0; f->fin = 0xb8c8d8; f->accent = 0x141820;
+        f->shape = SHAPE_BULBOUS; f->fins = FINS_SAIL; f->pattern = PATTERN_BARS;
+        tank_set_body(f, BODY_LEN[SHAPE_BULBOUS] * 0.92f, BODY_DEP[SHAPE_BULBOUS] * 1.32f);
+        tank_set_fin_len(f, 0, 0.85f); tank_set_fin_len(f, 1, 1.55f); tank_set_fin_len(f, 2, 1.52f);
+        break;
+    case FISH_SP_PARADISE:   /* 中国斗鱼: 蓝红相间竖条纹 + 飘逸叉尾 */
+        f->color = 0x2674d8; f->fin = 0xe03224; f->accent = 0xff4c30;
+        f->shape = SHAPE_CLASSIC; f->fins = FINS_VEIL; f->pattern = PATTERN_BARS;
+        tank_set_body(f, BODY_LEN[SHAPE_CLASSIC] * 1.02f, BODY_DEP[SHAPE_CLASSIC] * 0.94f);
+        tank_set_fin_len(f, 0, 1.28f); tank_set_fin_len(f, 1, 1.08f); tank_set_fin_len(f, 2, 1.08f);
+        break;
+    case FISH_SP_MINNOW:     /* 白云金丝: 银金纤细身 + 金红霓虹侧线 + 朱红尾鳍 */
+        f->color = 0xc8b878; f->fin = 0xe83828; f->accent = 0xffe448;
+        f->shape = SHAPE_SLENDER; f->fins = FINS_CLASSIC; f->pattern = PATTERN_SOLID;
+        tank_set_body(f, BODY_LEN[SHAPE_SLENDER] * 0.90f, BODY_DEP[SHAPE_SLENDER] * 0.88f);
+        tank_set_fin_len(f, 0, 0.96f); tank_set_fin_len(f, 1, 0.82f); tank_set_fin_len(f, 2, 0.0f);
+        break;
+    case FISH_SP_ELECTRIC_BLUE: /* 蓝阿里: 金属电光蓝身 + 洁白背鳍亮边 */
+        f->color = 0x1068ff; f->fin = 0x3098ff; f->accent = 0xf4f8ff;
+        f->shape = SHAPE_CLASSIC; f->fins = FINS_CLASSIC; f->pattern = PATTERN_SOLID;
+        tank_set_body(f, BODY_LEN[SHAPE_CLASSIC] * 1.06f, BODY_DEP[SHAPE_CLASSIC] * 0.96f);
+        tank_set_fin_len(f, 0, 0.96f); tank_set_fin_len(f, 1, 1.02f); tank_set_fin_len(f, 2, 0.85f);
+        break;
+    case FISH_SP_ARCHER:     /* 射水鱼: 银金平背体 + 5道漆黑马鞍斑 */
+        f->color = 0xd8d6c2; f->fin = 0x9aa498; f->accent = 0x161a1e;
+        f->shape = SHAPE_CLASSIC; f->fins = FINS_CLASSIC; f->pattern = PATTERN_BARS;
+        tank_set_body(f, BODY_LEN[SHAPE_CLASSIC] * 1.04f, BODY_DEP[SHAPE_CLASSIC] * 1.04f);
+        tank_set_fin_len(f, 0, 0.88f); tank_set_fin_len(f, 1, 0.78f); tank_set_fin_len(f, 2, 0.86f);
+        break;
+    case FISH_SP_PUFFER:     /* 潜水艇河豚: 圆滚滚黄绿豹斑背 + 雪白大肚皮 */
+        f->color = 0x98c420; f->fin = 0xd8e080; f->accent = 0x1e2610;
+        f->shape = SHAPE_BULBOUS; f->fins = FINS_CLASSIC; f->pattern = PATTERN_SOLID;
+        tank_set_body(f, BODY_LEN[SHAPE_BULBOUS] * 0.96f, BODY_DEP[SHAPE_BULBOUS] * 1.14f);
+        tank_set_fin_len(f, 0, 0.62f); tank_set_fin_len(f, 1, 0.52f); tank_set_fin_len(f, 2, 0.0f);
         break;
     }
 }

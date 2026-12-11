@@ -15,6 +15,8 @@ enum {
     TANK_TYPE_BLACKWATER, /* 南美黑水缸 (亚马逊沉木落叶) */
     TANK_TYPE_STREAM,     /* 原生溪流缸 (鹅卵石河床) */
     TANK_TYPE_CICHLID,    /* 三湖慈鲷缸 (东非岩壁洞穴) */
+    TANK_TYPE_JELLY,      /* 深海荧光水母缸 (深靛蓝微流) */
+    TANK_TYPE_MANGROVE,   /* 汽水红树林缸 (半咸水气生根) */
     TANK_TYPE_N
 };
 
@@ -47,6 +49,10 @@ enum {
     MCRIT_HERMIT_CRAB,        /* 寄居蟹 */
     MCRIT_TRIDACNA,           /* 砗磲贝 */
     MCRIT_CRYSTAL_SHRIMP,     /* 水晶虾 */
+    MCRIT_NERITE_SNAIL,       /* 斑马螺 */
+    MCRIT_FIRE_SHRIMP,        /* 极火虾 */
+    MCRIT_FIDDLER_CRAB,       /* 招潮蟹 */
+    MCRIT_MOON_JELLY,         /* 海月水母 */
     MCRIT_KIND_N
 };
 

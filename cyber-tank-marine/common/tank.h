@@ -182,6 +182,14 @@ enum {
     FISH_SP_DISCUS,      /* 七彩神仙 (南美黑水缸) */
     FISH_SP_FRONTOZA,    /* 蓝六间 (三湖慈鲷缸) */
     FISH_SP_YELLOWLAB,   /* 黄王子 (三湖慈鲷缸) */
+    FISH_SP_GUPPY,       /* 孔雀鱼 (淡水草缸) */
+    FISH_SP_BETTA,       /* 半月斗鱼 (淡水草缸/南美黑水缸) */
+    FISH_SP_ANGELFISH,   /* 埃及神仙 (淡水草缸/南美黑水缸) */
+    FISH_SP_PARADISE,    /* 中国斗鱼 (原生溪流缸/淡水草缸) */
+    FISH_SP_MINNOW,      /* 白云金丝 (原生溪流缸) */
+    FISH_SP_ELECTRIC_BLUE,/* 蓝阿里 (三湖慈鲷缸) */
+    FISH_SP_ARCHER,      /* 射水鱼 (汽水红树林缸) */
+    FISH_SP_PUFFER,      /* 潜水艇河豚 (汽水红树林缸) */
     FISH_SP_N
 };
 extern const char *const SPECIES_NAMES[FISH_SP_N];
