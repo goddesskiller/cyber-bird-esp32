@@ -155,20 +155,32 @@ void showToast(const char* msg, uint32_t durationMs = 2000) {
 
 void drawScaledSticker(const uint16_t* src224, int16_t dstX, int16_t dstY,
                        int16_t dstSize, uint16_t bg) {
-    uint16_t* rowBuf = (uint16_t*)heap_caps_malloc(
-        (size_t)dstSize * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!rowBuf) return;
-    for (int16_t y = 0; y < dstSize; y++) {
-        const int16_t sy = (int16_t)((int32_t)y * RESULT_STICKER_SOURCE_SIZE / dstSize);
-        const uint16_t* srcRow = src224 + sy * RESULT_STICKER_SOURCE_SIZE;
-        for (int16_t x = 0; x < dstSize; x++) {
-            const int16_t sx = (int16_t)((int32_t)x * RESULT_STICKER_SOURCE_SIZE / dstSize);
-            const uint16_t px = srcRow[sx];
-            rowBuf[x] = (px == RGB565_BLACK) ? bg : px;
+    // CO5300 AMOLED requires even x, y, width, height; flush in 16-row strips (408*16 = 6528 <= 8192 px).
+    const int16_t alignedX = dstX & ~1;
+    const int16_t alignedY = dstY & ~1;
+    const int16_t alignedSize = dstSize & ~1;
+    constexpr int16_t STRIP_H = 16;
+    uint16_t* stripBuf = (uint16_t*)heap_caps_malloc(
+        (size_t)alignedSize * (size_t)STRIP_H * sizeof(uint16_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!stripBuf) return;
+
+    for (int16_t y0 = 0; y0 < alignedSize; y0 += STRIP_H) {
+        const int16_t h = (y0 + STRIP_H <= alignedSize) ? STRIP_H : (alignedSize - y0);
+        for (int16_t dy = 0; dy < h; dy++) {
+            const int16_t y = y0 + dy;
+            const int16_t sy = (int16_t)((int32_t)y * RESULT_STICKER_SOURCE_SIZE / alignedSize);
+            const uint16_t* srcRow = src224 + sy * RESULT_STICKER_SOURCE_SIZE;
+            uint16_t* dstRow = stripBuf + (size_t)dy * (size_t)alignedSize;
+            for (int16_t x = 0; x < alignedSize; x++) {
+                const int16_t sx = (int16_t)((int32_t)x * RESULT_STICKER_SOURCE_SIZE / alignedSize);
+                const uint16_t px = srcRow[sx];
+                dstRow[x] = (px == RGB565_BLACK) ? bg : px;
+            }
         }
-        displayGfx().draw16bitRGBBitmap(dstX, dstY + y, rowBuf, dstSize, 1);
+        displayGfx().draw16bitRGBBitmap(alignedX, alignedY + y0, stripBuf, alignedSize, h);
     }
-    free(rowBuf);
+    free(stripBuf);
 }
 
 // 汉字纯白粗体 + 括号拼音淡黄色高亮（右对齐排版在顶部标题栏，方便儿童一眼区分字与音！）
@@ -179,22 +191,36 @@ void drawTitleWithPinyinRightAligned(const char* text, int16_t rightX, int16_t m
 
     uint8_t titleSize = 2;
     int totalW = 0;
-    for (int sz = 5; sz >= 2; sz--) {
+    // size=3 -> 36px bold FreeType (~52px line height, fits cleanly inside 72px header)
+    for (int sz = 3; sz >= 2; sz--) {
         const int w = uiTextWidth(text, (uint8_t)sz);
-        if (w > 0 && w <= maxW && sz * 14 <= barH - 4) {
+        if (w > 0 && w <= maxW) {
             titleSize = (uint8_t)sz;
             totalW = w;
             break;
         }
     }
     if (totalW <= 0) {
-        resultUiText(rightX - maxW, 12, maxW, 52, text, 4, 2, RGB565_WHITE, bg);
+        resultUiText(rightX - maxW, 12, maxW, 52, text, 3, 2, RGB565_WHITE, bg);
         return;
     }
 
-    int16_t curX = (int16_t)(rightX - totalW);
-    const int16_t curY = (int16_t)((barH - titleSize * 14) / 2);
-    const int16_t drawY = curY > 4 ? curY : 4;
+    // Render entire right-aligned title into a single CO5300-even-aligned PSRAM strip buffer.
+    const int16_t bufW = (maxW + 1) & ~1;
+    const int16_t bufH = barH & ~1;
+    const int16_t dstX = (rightX - bufW) & ~1;
+    uint16_t* buf = (uint16_t*)heap_caps_malloc(
+        (size_t)bufW * (size_t)bufH * sizeof(uint16_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        resultUiText(dstX, 12, bufW, 52, text, titleSize, 2, RGB565_WHITE, bg);
+        return;
+    }
+    for (int i = 0; i < bufW * bufH; i++) buf[i] = bg;
+
+    int16_t curX = (int16_t)(bufW - totalW);
+    if (curX < 0) curX = 0;
+    const int16_t drawY = (titleSize >= 3) ? 8 : 18;
 
     const char* p = text;
     while (*p) {
@@ -214,11 +240,19 @@ void drawTitleWithPinyinRightAligned(const char* text, int16_t rightX, int16_t m
         }
         seg[len] = 0;
         if (len > 0) {
-            uiDrawText(curX, drawY, titleSize, isPinyin ? cPinyin : RGB565_WHITE, bg, seg);
+            chineseTextDrawBuffer(buf, bufW, bufH, curX, drawY, titleSize,
+                                  isPinyin ? cPinyin : RGB565_WHITE, bg, seg);
             const int sw = uiTextWidth(seg, titleSize);
             curX += (sw > 0 ? sw : 0);
         }
     }
+
+    constexpr int16_t STRIP_H = 16;
+    for (int16_t sy = 0; sy < bufH; sy += STRIP_H) {
+        const int16_t h = (sy + STRIP_H <= bufH) ? STRIP_H : (bufH - sy);
+        displayGfx().draw16bitRGBBitmap(dstX, sy, buf + (size_t)sy * (size_t)bufW, bufW, h);
+    }
+    free(buf);
 }
 
 void drawGalleryVolumeBar() {

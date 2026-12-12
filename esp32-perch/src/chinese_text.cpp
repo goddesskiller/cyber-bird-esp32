@@ -263,7 +263,7 @@ bool chineseTextSetWeight(uint16_t weight) {
 
 void chineseTextBegin() {
     if (!s_pixels) {
-        s_pixels = (uint16_t*)heap_caps_malloc(480 * 64 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        s_pixels = (uint16_t*)heap_caps_malloc(480 * 96 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     if (!s_pixels) {
         Serial.println("font: PSRAM bitmap allocation failed");
@@ -420,15 +420,41 @@ void chineseTextDrawBuffer(uint16_t* pixels, int bufferWidth, int bufferHeight,
 void chineseTextDraw(int16_t x, int16_t y, uint8_t size, uint16_t fg, uint16_t bg,
                      const char* text) {
     int height = 0;
-    const int width = renderText(s_pixels, 480, 64, 0, 0, size, fg, bg, text, &height);
+    const int width = renderText(s_pixels, 480, 96, 0, 0, size, fg, bg, text, &height);
 #if LYREBIRD_DEBUG_TOUCH
     if (y >= 384) Serial.printf("font direct: x=%d y=%d w=%d h=%d\n", x, y, width, height);
 #endif
-    if (width > 0) {
-        for (int row = 1; row < height; row++) {
-            memmove(s_pixels + row * width, s_pixels + row * 480,
-                    (size_t)width * sizeof(uint16_t));
+    if (width <= 0 || height <= 0) return;
+
+    // CO5300 AMOLED requires even x, y, width, height and <= 8192 pixels per QSPI burst.
+    const int16_t dstX = x & ~1;
+    const int16_t dstY = y & ~1;
+    int drawW = (width + 1) & ~1;
+    if (dstX + drawW > 480) drawW = (480 - dstX) & ~1;
+    int drawH = (height + 1) & ~1;
+    if (drawH > 96) drawH = 96;
+    if (drawW <= 0 || drawH <= 0) return;
+
+    // Pad extra 1px right/bottom border with bg if width or height was odd.
+    if (drawW > width) {
+        for (int row = 0; row < height; row++) {
+            s_pixels[row * 480 + width] = bg;
         }
-        displayGfx().draw16bitRGBBitmap(x, y, s_pixels, width, height);
+    }
+    if (drawH > height) {
+        for (int col = 0; col < drawW; col++) {
+            s_pixels[height * 480 + col] = bg;
+        }
+    }
+
+    // Compact rows to drawW stride and flush in even 16-row strips (<= 7680 px/burst).
+    for (int row = 1; row < drawH; row++) {
+        memmove(s_pixels + row * drawW, s_pixels + row * 480,
+                (size_t)drawW * sizeof(uint16_t));
+    }
+    constexpr int STRIP_H = 16;
+    for (int sy = 0; sy < drawH; sy += STRIP_H) {
+        const int h = (sy + STRIP_H <= drawH) ? STRIP_H : (drawH - sy);
+        displayGfx().draw16bitRGBBitmap(dstX, dstY + sy, s_pixels + sy * drawW, drawW, h);
     }
 }
