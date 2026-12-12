@@ -34,11 +34,11 @@ enum DualScreen : uint8_t {
 constexpr int PIN_BTN = 18;
 constexpr uint32_t FRAME_INTERVAL_MS = 40;  // 25 Hz
 
-// 沉浸极限大图布局常量（顶部 72px 独立标题，下方 408x408 贴底满屏巨图，100% 零重叠）
-constexpr int16_t GAL_TITLE_H = 72;
-constexpr int16_t GAL_STICKER_X = 36;
-constexpr int16_t GAL_STICKER_Y = 72;
-constexpr int16_t GAL_STICKER_SIZE = 408;  // 408x408 极限满屏鸟贴纸（实机 3.30cm）
+// 沉浸极限大图布局常量（顶部 88px 居中标题+星星，避开圆角；下方 388x388 满屏居中巨图，100% 零重叠）
+constexpr int16_t GAL_TITLE_H = 88;
+constexpr int16_t GAL_STICKER_X = 46;
+constexpr int16_t GAL_STICKER_Y = 88;
+constexpr int16_t GAL_STICKER_SIZE = 388;  // 388x388 满屏居中鸟贴纸（避开顶部标题与圆角）
 constexpr int16_t GAL_OVL_Y = 262;         // 呼出操作栏起始 Y（总高 218px，超大糖果按钮）
 constexpr int16_t GAL_VOL_Y = 262;
 constexpr int16_t GAL_VOL_H = 6;
@@ -183,15 +183,15 @@ void drawScaledSticker(const uint16_t* src224, int16_t dstX, int16_t dstY,
     free(stripBuf);
 }
 
-// 汉字纯白粗体 + 括号拼音淡黄色高亮（右对齐排版在顶部标题栏，方便儿童一眼区分字与音！）
-void drawTitleWithPinyinRightAligned(const char* text, int16_t rightX, int16_t maxW,
-                                     int16_t barH, uint16_t bg) {
+// 汉字纯白粗体 + 括号拼音淡黄色高亮（水平居中显示在顶部安全区，完全避开 2.16" 屏幕圆角！）
+void drawTitleWithPinyinCentered(const char* text, int16_t centerX, int16_t maxW,
+                                 int16_t topY, int16_t rowH, uint16_t bg) {
     if (!text || !*text) return;
     const uint16_t cPinyin = rgb565(255, 232, 110);  // 柔和淡黄色
 
     uint8_t titleSize = 2;
     int totalW = 0;
-    // size=3 -> 36px bold FreeType (~52px line height, fits cleanly inside 72px header)
+    // size=3 -> 36px bold FreeType (~52px line height); size=2 -> 24px
     for (int sz = 3; sz >= 2; sz--) {
         const int w = uiTextWidth(text, (uint8_t)sz);
         if (w > 0 && w <= maxW) {
@@ -201,26 +201,27 @@ void drawTitleWithPinyinRightAligned(const char* text, int16_t rightX, int16_t m
         }
     }
     if (totalW <= 0) {
-        resultUiText(rightX - maxW, 12, maxW, 52, text, 3, 2, RGB565_WHITE, bg);
+        resultUiText(centerX - maxW / 2, topY + 6, maxW, rowH - 8, text, 3, 2, RGB565_WHITE, bg);
         return;
     }
 
-    // Render entire right-aligned title into a single CO5300-even-aligned PSRAM strip buffer.
+    // Render entire centered title into a single CO5300-even-aligned PSRAM buffer.
     const int16_t bufW = (maxW + 1) & ~1;
-    const int16_t bufH = barH & ~1;
-    const int16_t dstX = (rightX - bufW) & ~1;
+    const int16_t bufH = rowH & ~1;
+    const int16_t dstX = (centerX - bufW / 2) & ~1;
+    const int16_t dstY = topY & ~1;
     uint16_t* buf = (uint16_t*)heap_caps_malloc(
         (size_t)bufW * (size_t)bufH * sizeof(uint16_t),
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) {
-        resultUiText(dstX, 12, bufW, 52, text, titleSize, 2, RGB565_WHITE, bg);
+        resultUiText(dstX, dstY + 6, bufW, bufH - 8, text, titleSize, 2, RGB565_WHITE, bg);
         return;
     }
     for (int i = 0; i < bufW * bufH; i++) buf[i] = bg;
 
-    int16_t curX = (int16_t)(bufW - totalW);
+    int16_t curX = (int16_t)((bufW - totalW) / 2);
     if (curX < 0) curX = 0;
-    const int16_t drawY = (titleSize >= 3) ? 8 : 18;
+    const int16_t drawY = (titleSize >= 3) ? 4 : 14;
 
     const char* p = text;
     while (*p) {
@@ -250,7 +251,7 @@ void drawTitleWithPinyinRightAligned(const char* text, int16_t rightX, int16_t m
     constexpr int16_t STRIP_H = 16;
     for (int16_t sy = 0; sy < bufH; sy += STRIP_H) {
         const int16_t h = (sy + STRIP_H <= bufH) ? STRIP_H : (bufH - sy);
-        displayGfx().draw16bitRGBBitmap(dstX, sy, buf + (size_t)sy * (size_t)bufW, bufW, h);
+        displayGfx().draw16bitRGBBitmap(dstX, dstY + sy, buf + (size_t)sy * (size_t)bufW, bufW, h);
     }
     free(buf);
 }
@@ -332,13 +333,15 @@ void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
     displayGfx().fillScreen(cStage);
     displayGfx().fillRect(0, 0, 480, GAL_TITLE_H, cTop);
 
-    // 1. 顶部独立标题栏（y=0..72）：左上常见度星星 ★★★ + 右侧特大号汉字(白)+拼音(淡黄)
+    // 1. 顶部独立标题栏（y=0..88）：完全水平居中（左右各留 44px 圆角安全区），上方大字鸟名+拼音，下方居中星级
     chineseTextSetWeight(600);
+    drawTitleWithPinyinCentered(entry.zh, 240, 392, 4, 56, cTop);
     const uint8_t rarity = galleryRarity(index);
-    resultUiText(12, 10, 112, 30, rarityStarsText(rarity), 2, 2, rgb565(255, 224, 64), cTop);
-    resultUiText(12, 42, 112, 22, rarityLabelText(rarity), 1, 1, rgb565(214, 246, 255), cTop);
-
-    drawTitleWithPinyinRightAligned(entry.zh, 468, 344, GAL_TITLE_H, cTop);
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%s %s", rarityStarsText(rarity), rarityLabelText(rarity));
+    const int subW = uiTextWidth(sub, 1);
+    const int16_t subX = (subW > 0 && subW < 360) ? (int16_t)((480 - subW) / 2) : 160;
+    uiDrawText(subX, 62, 1, rgb565(255, 228, 96), cTop, sub);
     chineseTextSetWeight(400);
 
     // 2. 下方居中 408x408 贴底极限满屏无边框花叔鸟贴纸
@@ -400,8 +403,11 @@ void drawQuizScreen() {
         displayGfx().fillRect(0, 0, 480, GAL_TITLE_H, cTop);
 
         chineseTextSetWeight(600);
-        resultUiText(12, 20, 104, 32, "揭晓啦!", 2, 1, rgb565(255, 232, 110), cTop);
-        drawTitleWithPinyinRightAligned(s_quizEntry.zh, 468, 350, GAL_TITLE_H, cTop);
+        drawTitleWithPinyinCentered(s_quizEntry.zh, 240, 392, 4, 56, cTop);
+        const char* sub = "揭晓啦! 杭州鸟";
+        const int subW = uiTextWidth(sub, 1);
+        const int16_t subX = (subW > 0 && subW < 360) ? (int16_t)((480 - subW) / 2) : 180;
+        uiDrawText(subX, 62, 1, rgb565(255, 232, 110), cTop, sub);
         chineseTextSetWeight(400);
 
         if (s_quizEntry.hasSticker) {
@@ -569,10 +575,8 @@ void drawGalleryCurrent() {
         chorusSetSlot(entry.speciesIndex + 1);
         chorusSetMode(MODE_SOLO);
         chorusSetEnabled(true);
-        galaxySetSpecies(entry.speciesIndex);
     } else {
         chorusSetEnabled(false);
-        galaxySetSpecies(-1);
     }
 }
 
@@ -693,10 +697,8 @@ void runOnlineRadarIdentify() {
         chorusSetSlot(entry.speciesIndex + 1);
         chorusSetMode(MODE_SOLO);
         chorusSetEnabled(true);
-        galaxySetSpecies(entry.speciesIndex);
     } else {
         chorusSetEnabled(false);
-        galaxySetSpecies(-1);
     }
 }
 
