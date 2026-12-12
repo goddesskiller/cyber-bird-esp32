@@ -1,3 +1,8 @@
 # the SQUARE build (Waveshare ESP32-S3-Touch-AMOLED-2.16): on top of sdkconfig.defaults
 #   idf.py -B <dir> -DSDKCONFIG=<dir>/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.square" build
 CONFIG_POCKET_TANK_SQUARE=y
+# Disable software RSA signature check so A/B dual-boot can switch freely between
+# Cyber Fish Tank (ESP-IDF) and Cyber Bird (PlatformIO) or another tank edition.
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=n
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=n
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
