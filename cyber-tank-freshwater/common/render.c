@@ -12679,13 +12679,13 @@ static const uint8_t *glyph(char ch) {
     const char *p = ch ? strchr(FONT_CHARS, ch) : NULL;
     return p ? FONT5X7[p - FONT_CHARS] : NULL;
 }
-/* Pixel Chinese glyph layout metrics for a given ASCII `scale` (1=7px, 2=14px, 3=21px, 4=28px, 5=35px) */
+/* Pixel Chinese glyph layout metrics for a given ASCII `scale` (1=7px, 2=14px, 3=21px, 4=28px, 5=35px)
+ * Tuned for high-PPI Waveshare 2.16" 480x480 (~314 PPI): scale=2 uses crisp 16x16, scale=3 uses 24x24. */
 static void cn_metrics(int scale, int *use16, int *px, int *gw, int *adv, int *yoff) {
     if (scale <= 1)      { *use16 = 0; *px = 1; *gw = 12; *adv = 13; *yoff = -2; }
-    else if (scale == 2) { *use16 = 0; *px = 1; *gw = 12; *adv = 14; *yoff = 1;  }
-    else if (scale == 3) { *use16 = 1; *px = 1; *gw = 16; *adv = 18; *yoff = 2;  }
-    else if (scale == 4) { *use16 = 0; *px = 2; *gw = 24; *adv = 26; *yoff = 2;  }
-    else                 { *use16 = 1; *px = 2; *gw = 32; *adv = 34; *yoff = 2;  }
+    else if (scale == 2) { *use16 = 1; *px = 1; *gw = 16; *adv = 17; *yoff = -1; }
+    else if (scale == 3) { *use16 = 0; *px = 2; *gw = 24; *adv = 26; *yoff = -1; }
+    else                 { *use16 = 1; *px = 2; *gw = 32; *adv = 34; *yoff = -2; }
 }
 static int text_w(const char *s, int scale) {
     if (!s || !*s) return 0;

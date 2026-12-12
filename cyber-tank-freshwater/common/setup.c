@@ -689,7 +689,9 @@ static void lab_words(const fish_t *f, char *body, size_t nb, char *fins, size_t
 static void now_fry(const tank_t *t, uint16_t *fb, int stride, const fish_t *f, int x, int y, float r, double clock);
 
 static bool in_box(float x, float y, int bx, int by, int bw, int bh, int m) {
-    return x >= bx - m && x < bx + bw + m && y >= by - m && y < by + bh + m;
+    /* Extra finger-friendly touch margin on high-PPI 2.16" screen */
+    int pad = (m > 0 && m < 16) ? (m + 6) : m;
+    return x >= bx - pad && x < bx + bw + pad && y >= by - pad && y < by + bh + pad;
 }
 
 /* ---- THE WHEEL'S GESTURE (0.4.2, THE WHEEL'S FEEL above): one wheel = n slots from page x x0, a spin of the focused
