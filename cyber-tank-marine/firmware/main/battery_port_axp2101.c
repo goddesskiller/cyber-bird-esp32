@@ -377,10 +377,8 @@ void battery_port_trim_rails(void) {
     static const char *off[] = { "dcdc2", "dcdc3", "dcdc4", "aldo1", "aldo2", "aldo3", "aldo4", "bldo1", "bldo2", "cpusldo", "dldo1", "dldo2" };
     int n = 0;
     for (size_t i = 0; i < sizeof off / sizeof off[0]; i++) {
-#ifdef TANK_WATCH
-        /* the watch's own image never cuts ALDO1 (the ES7210: off, it clamps the bus) or ALDO2 (the panel's power enable),
-           whatever the boot's probe found. 2026-11-13: a probe that failed after a flash left the board unnamed, ALDO2 was
-           not pinned, and this trim cut it - the panel dark at every boot until the next (watch-dark record E12) */
+#if defined(TANK_WATCH) || defined(CONFIG_POCKET_TANK_SQUARE)
+        /* the watch and 2.16 square images never cut ALDO1 (ES7210/ES8311: off, it clamps I2C) or ALDO2 (panel power enable) */
         if (!strcasecmp(off[i], "aldo1") || !strcasecmp(off[i], "aldo2")) continue;
 #endif
         n += battery_port_set_rail(off[i], false);

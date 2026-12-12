@@ -206,8 +206,10 @@ jobs:
                   {"path": slot_a_parts[0x8000], "offset": 0x8000},
                   {"path": slot_a_parts[0x10000], "offset": 0x10000},
                   {"path": "tank-shared/model_q4.bin", "offset": 0x290000},
-                  {"path": slot_b_path, "offset": 0xAA0000},
               ]
+              if 0xA90000 in slot_a_parts:
+                  parts.append({"path": slot_a_parts[0xA90000], "offset": 0xA90000})
+              parts.append({"path": slot_b_path, "offset": 0xAA0000})
               manifest = {
                   "name": name,
                   "version": ver,

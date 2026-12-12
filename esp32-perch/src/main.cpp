@@ -25,8 +25,8 @@ void setup() {
 #endif
     Serial.println("Lyrebird + BirdNET starting on Waveshare ESP32-S3-Touch-AMOLED-2.16");
 
-    if (!boardDisplayBegin()) Serial.println("display: CO5300 init failed");
     if (!boardPowerBegin()) Serial.println("power: AXP2101 not found; shutdown disabled");
+    if (!boardDisplayBegin()) Serial.println("display: CO5300 init failed");
 
     chineseTextBegin();
 #if LYREBIRD_FONT_UPLOAD
