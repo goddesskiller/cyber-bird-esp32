@@ -70,6 +70,10 @@ bool buttonsAreTouch() { return true; }
 
 void buttonsUpdate() {
     if (!s_ready) return;
+    static uint32_t s_lastPollMs = 0;
+    const uint32_t nowMs = millis();
+    if (nowMs - s_lastPollMs < 12) return;  // ~83Hz 轮询，释放 I2C/CPU 让界面和音频更流畅
+    s_lastPollMs = nowMs;
 
     bool down[3] = {false, false, false};
     int16_t x[2], y[2];

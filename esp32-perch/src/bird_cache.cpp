@@ -953,7 +953,7 @@ bool cacheReadSticker(const char* scientificName, uint16_t* output, size_t pixel
     uint8_t* destination = (uint8_t*)output;
     size_t remaining = CACHE_STICKER_BYTES;
     while (remaining) {
-        const size_t wanted = remaining > 512 ? 512 : remaining;
+        const size_t wanted = remaining > 16384 ? 16384 : remaining;
         const int actual = file.read(destination, wanted);
         if (actual <= 0 || (size_t)actual != wanted) {
             file.close();
