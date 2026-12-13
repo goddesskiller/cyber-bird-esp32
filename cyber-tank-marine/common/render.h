@@ -1192,14 +1192,24 @@ int render_ms_down(void);
 #define MSP_ROW_Y0    (4 - render_ms_up())
 #define MSP_TANK_Y    (254 + render_ms_down())
 #else
+#ifdef TANK_SQUARE
+#define MSP_ROW_Y0    0
+#define MSP_TANK_Y    268
+#define MSP_ROW_H     46
+#define MSP_ROW_MID   23
+#define MSP_ROW_STRIP 35
+#define MSP_ROW_BADGE 7
+#define MSP_ROW_BAR   44
+#else
 #define MSP_ROW_Y0    4
 #define MSP_TANK_Y    254
-#endif
 #define MSP_ROW_H     40
 #define MSP_ROW_MID   20
 #define MSP_ROW_STRIP 30
 #define MSP_ROW_BADGE 4
 #define MSP_ROW_BAR   38
+#endif
+#endif
 #endif
 #define MSP_BADGE_X0  (PAGE_NARROW || PAGE_BOWL ? 172 : 176)   /* (the watch and the bowl: a 38 px pitch, the tank row's arrow inside the glass) */
 #define MSP_BADGE_DX  (PAGE_NARROW || PAGE_BOWL ? 38 : 40)
@@ -1247,7 +1257,11 @@ int render_ms_down(void);
  * over the buttons, the way a child taps, opened a tank milestone): from the row's last drawn line (the balance under
  * the coin, MSP_TANK_Y + 48; its page pips since 0.4) to the buttons' top, the lower half is the buttons' */
 #define MSP_TANK_BOT     (MSP_TANK_Y + 42)   /* (its page pips; the balance under the coin, +48, went to the icon foot in 0.4) */
+#ifdef TANK_SQUARE
+#define MSP_FOOT_SQ      58                 /* 2.16" square: generous 58x58 icon buttons with 1.5x (54x54) sprites */
+#else
 #define MSP_FOOT_SQ      44                 /* THE ICON FOOT (0.4): squares a little taller than the text buttons, their */
+#endif
 #define MSP_FOOT_TOP     (MSP_FOOT_Y + MSP_CLOSE_H - MSP_FOOT_SQ)   /* bottoms where the text foot's were (the same corners on the glass) */
 #define MSP_FOOT_HIT_Y   ((MSP_TANK_BOT + MSP_FOOT_TOP) / 2)
 #if TANK_WORN

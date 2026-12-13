@@ -11057,6 +11057,25 @@ static void blit_icon(ctx_t *c, int x, int y, const icon_t *ic, int alpha) {
             px565_blend(c, x + i, y + j, v, a * alpha >> 8);
         }
 }
+static void blit_icon_foot(ctx_t *c, int bx, int by, int sq, const icon_t *ic, int lift, int alpha) {
+#ifdef TANK_SQUARE
+    int dw = (ic->w * 3) / 2, dh = (ic->h * 3) / 2;
+    int ox = bx + (sq - dw) / 2, oy = by + (sq - dh) / 2 - lift;
+    for (int j = 0; j < dh; j++) {
+        int sj = (j * 2) / 3;
+        if (sj >= ic->h) sj = ic->h - 1;
+        for (int i = 0; i < dw; i++) {
+            int si = (i * 2) / 3;
+            if (si >= ic->w) si = ic->w - 1;
+            uint16_t v; uint8_t a; icon_at(ic, sj * ic->w + si, &v, &a);
+            if (!a) continue;
+            px565_blend(c, ox + i, oy + j, v, a * alpha >> 8);
+        }
+    }
+#else
+    blit_icon(c, bx + (sq - ic->w) / 2, by + (sq - ic->h) / 2 - lift, ic, alpha);
+#endif
+}
 
 /* a segmented meter: value 0..1 over `segs` segments of `sw` x 10 px. The
  * last partial segment fills proportionally, so it still reads analog up
@@ -12680,12 +12699,12 @@ static const uint8_t *glyph(char ch) {
     return p ? FONT5X7[p - FONT_CHARS] : NULL;
 }
 /* Pixel Chinese glyph layout metrics for a given ASCII `scale` (1=7px, 2=14px, 3=21px, 4=28px, 5=35px)
- * Tuned for high-PPI Waveshare 2.16" 480x480 (~314 PPI): scale=2 uses crisp 16x16, scale=3 uses 24x24. */
-static void cn_metrics(int scale, int *use16, int *px, int *gw, int *adv, int *yoff) {
-    if (scale <= 1)      { *use16 = 0; *px = 1; *gw = 12; *adv = 13; *yoff = -2; }
-    else if (scale == 2) { *use16 = 1; *px = 1; *gw = 16; *adv = 17; *yoff = -1; }
-    else if (scale == 3) { *use16 = 0; *px = 2; *gw = 24; *adv = 26; *yoff = -1; }
-    else                 { *use16 = 1; *px = 2; *gw = 32; *adv = 34; *yoff = -2; }
+ * Tuned for high-PPI Waveshare 2.16" 480x480 (~314 PPI): scale=2 uses crisp bold 20x20, scale=3 uses 24x24. */
+static void cn_metrics(int scale, int *use20, int *px, int *gw, int *adv, int *yoff) {
+    if (scale <= 1)      { *use20 = 0; *px = 1; *gw = 12; *adv = 13; *yoff = -2; }
+    else if (scale == 2) { *use20 = 1; *px = 1; *gw = 20; *adv = 21; *yoff = -3; }
+    else if (scale == 3) { *use20 = 0; *px = 2; *gw = 24; *adv = 26; *yoff = -1; }
+    else                 { *use20 = 1; *px = 2; *gw = 40; *adv = 42; *yoff = -6; }
 }
 static int text_w(const char *s, int scale) {
     if (!s || !*s) return 0;
@@ -12731,11 +12750,10 @@ static void draw_text(ctx_t *c, int x, int y, int scale, uint32_t rgb, const cha
         } else {
             const cn_glyph_t *cg = cn_font_lookup(cp);
             if (cg) {
-                const int dim = use16 ? 16 : 12;
-                const uint16_t *rows = use16 ? cg->rows16 : cg->rows12;
-                const uint16_t msb = (uint16_t)(1u << (dim - 1));
+                const int dim = use16 ? 20 : 12;
+                const uint32_t msb = 1u << (dim - 1);
                 for (int r = 0; r < dim; r++) {
-                    uint16_t row = rows[r];
+                    uint32_t row = use16 ? cg->rows20[r] : (uint32_t)cg->rows12[r];
                     if (!row) continue;
                     for (int k = 0; k < dim; ) {
                         if (!(row & (msb >> k))) { k++; continue; }
@@ -12780,14 +12798,14 @@ static bool stamp_ink(int u, int v, int w, int h, const char *l1, const char *l2
                 }
                 cx_cur += adv;
             } else {
-                const int dim = use16 ? 16 : 12;
+                const int dim = use16 ? 20 : 12;
                 int gy0 = y0 + yoff;
                 if (u >= cx_cur && u < cx_cur + gw && v >= gy0 && v < gy0 + dim * px) {
                     const cn_glyph_t *cg = cn_font_lookup(cp);
                     if (cg) {
-                        const uint16_t *rows = use16 ? cg->rows16 : cg->rows12;
                         int r = (v - gy0) / px, k = (u - cx_cur) / px;
-                        if (rows[r] & ((1u << (dim - 1)) >> k)) return true;
+                        uint32_t row = use16 ? cg->rows20[r] : (uint32_t)cg->rows12[r];
+                        if (row & ((1u << (dim - 1)) >> k)) return true;
                     }
                 }
                 cx_cur += adv_cn;
@@ -14945,7 +14963,7 @@ static void ms_foot(const tank_t *t, ctx_t *c) {
            keeper page any more (the shop shows it) */
         const icon_t *ic = b == MSF_UPG ? &icon_foot_sand_dollar : b == MSF_SET ? &icon_foot_settings : b == MSF_TANKS ? &icon_foot_my_tanks
                          : b == MSF_VIS ? &icon_foot_passport : &icon_foot_close;
-        blit_icon(c, x + (FS_SQ - ic->w) / 2, y + (FS_SQ - ic->h) / 2, ic, 255);
+        blit_icon_foot(c, x, y, FS_SQ, ic, 0, 255);
     }
 }
 /* ---- THE PAGE KEPT (0.4; Strato 11-01: "with four or five fish with animated tails the frame rate is pretty slow") ----
@@ -16262,7 +16280,7 @@ static void shop_foot(ctx_t *c) {
                          : b == SHF_BG ? &icon_shop_tab_bg : &icon_foot_close;   /* (the crab: our own shop sprite, Strato 11-04 - it fills
                                                                                   *  the square like the 36 px glyphs; the snail read small) */
         const int lift = b == SHF_CRIT ? 5 : 0;                  /* (the crab's sprite stands on rows 11..31 of 32: centered by its body) */
-        blit_icon(c, x + (MSP_FOOT_SQ - ic->w) / 2, y + (MSP_FOOT_SQ - ic->h) / 2 - lift, ic, 255);
+        blit_icon_foot(c, x, y, MSP_FOOT_SQ, ic, lift, 255);
     }
 }
 static void fry_hours(char *out, size_t n) {   /* "NEW FRY IN 14 H" / "IN 40 MIN" */
@@ -17175,7 +17193,7 @@ void render_settings(const tank_t *t, uint16_t *fb, int stride, int bright_pct, 
         for (int i = 0; i < 3; i++) {
             int x, y, w, h; render_settings_box(SET_BOX_UPDATES + i, &x, &y, &w, &h);
             fs_button(&c, x, y);
-            blit_icon(&c, x + (w - NAV[i]->w) / 2, y + (h - NAV[i]->h) / 2, NAV[i], 255);
+            blit_icon_foot(&c, x, y, w, NAV[i], 0, 255);
         }
     }
 }

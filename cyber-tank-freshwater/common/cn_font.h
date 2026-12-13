@@ -1,4 +1,4 @@
-/* cn_font.h — Auto-generated 12x12 + 16x16 pixel Chinese bitmap font (tools/gen_cn_font.py) */
+/* cn_font.h — Auto-generated 12x12 + 20x20 bold pixel Chinese bitmap font (tools/gen_cn_font.py) */
 #ifndef POCKET_TANK_CN_FONT_H
 #define POCKET_TANK_CN_FONT_H
 #include <stdint.h>
@@ -7,7 +7,7 @@
 typedef struct {
     uint32_t cp;
     uint16_t rows12[12];
-    uint16_t rows16[16];
+    uint32_t rows20[20];
 } cn_glyph_t;
 
 /* Decode one UTF-8 codepoint from *p and advance *p. Returns 0 at NUL. */

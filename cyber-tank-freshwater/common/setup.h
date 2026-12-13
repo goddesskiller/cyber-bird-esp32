@@ -272,13 +272,19 @@ void setup_debug_lab_wiggle(bool on);     /* ... and a handle dragged to and fro
 #define SETUP_Y 16
 #define SETUP_W 384
 #define SETUP_H 326
+#ifdef TANK_SQUARE
+#define SETUP_BTN_W 132
+#define SETUP_BTN_H 48
+#define SETUP_TOP_BTN_W 104                                /* 2.16" square: larger touch-friendly buttons */
+#else
 #define SETUP_BTN_W 110
 #define SETUP_BTN_H 42
+#define SETUP_TOP_BTN_W 84                                 /* name / look: the top row */
+#endif
 #define SETUP_BTN_Y (SETUP_Y + SETUP_H - 12 - SETUP_BTN_H)   /* welcome / care: the foot */
 #define SETUP_BACK_X (SETUP_X + 16)
 #define SETUP_NEXT_X (SETUP_X + SETUP_W - 16 - SETUP_BTN_W)
 #define SETUP_MID_X  (SETUP_X + (SETUP_W - SETUP_BTN_W) / 2)
-#define SETUP_TOP_BTN_W 84                                 /* name / look: the top row */
 #define SETUP_TOP_BTN_Y (SETUP_Y + 24)
 #define SETUP_TOP_BACK_X (SETUP_X + 12)
 #define SETUP_TOP_NEXT_X (SETUP_X + SETUP_W - 12 - SETUP_TOP_BTN_W)
