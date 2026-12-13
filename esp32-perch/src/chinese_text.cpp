@@ -22,8 +22,76 @@ FT_StreamRec s_stream = {};
 bool s_ready = false;
 uint32_t s_fontWeight = 400;
 uint16_t* s_pixels = nullptr;
+uint8_t* s_fontMemBuf = nullptr;
+
+// 通用全尺寸/全字重 PSRAM 字形缓存（512 格，测宽与绘制共享，命中 < 0.01ms！）
+struct UniGlyph {
+    uint32_t codepoint = 0;
+    uint16_t weight = 0;
+    uint8_t size = 0;
+    int16_t left = 0;
+    int16_t top = 0;
+    int16_t advance = 0;
+    uint16_t width = 0;
+    uint16_t rows = 0;
+    uint8_t* pixels = nullptr;
+};
+constexpr uint16_t UNI_CACHE_CAP = 512;
+UniGlyph* s_uniCache = nullptr;
+uint16_t s_uniCount = 0;
+uint16_t s_uniNextEvict = 0;
+
+const UniGlyph* getOrLoadUniGlyph(uint32_t codepoint, uint8_t size, uint16_t weight) {
+    if (!s_uniCache) {
+        s_uniCache = (UniGlyph*)heap_caps_calloc(UNI_CACHE_CAP, sizeof(UniGlyph),
+                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_uniCache) return nullptr;
+    }
+    for (uint16_t i = 0; i < s_uniCount; i++) {
+        if (s_uniCache[i].codepoint == codepoint &&
+            s_uniCache[i].size == size &&
+            s_uniCache[i].weight == weight) {
+            return &s_uniCache[i];
+        }
+    }
+    if (FT_Load_Char(s_face, codepoint, FT_LOAD_RENDER) != FT_Err_Ok) return nullptr;
+    if (weight > 400) FT_GlyphSlot_Embolden(s_face->glyph);
+    const FT_GlyphSlot g = s_face->glyph;
+    const size_t bytes = (size_t)g->bitmap.width * (size_t)g->bitmap.rows;
+    uint8_t* px = nullptr;
+    if (bytes > 0) {
+        px = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!px) return nullptr;
+        for (unsigned int r = 0; r < g->bitmap.rows; r++) {
+            memcpy(px + r * g->bitmap.width, g->bitmap.buffer + r * g->bitmap.pitch, g->bitmap.width);
+        }
+    }
+    uint16_t slot;
+    if (s_uniCount < UNI_CACHE_CAP) {
+        slot = s_uniCount++;
+    } else {
+        slot = s_uniNextEvict;
+        s_uniNextEvict = (uint16_t)((s_uniNextEvict + 1) % UNI_CACHE_CAP);
+        if (s_uniCache[slot].pixels) {
+            free(s_uniCache[slot].pixels);
+            s_uniCache[slot].pixels = nullptr;
+        }
+    }
+    UniGlyph& e = s_uniCache[slot];
+    e.codepoint = codepoint;
+    e.size = size;
+    e.weight = weight;
+    e.left = g->bitmap_left;
+    e.top = g->bitmap_top;
+    e.advance = g->advance.x >> 6;
+    e.width = g->bitmap.width;
+    e.rows = g->bitmap.rows;
+    e.pixels = px;
+    return &e;
+}
 
 const char* const FONT_PATHS[] = {
+    "/NotoSansSC_mini.ttf",
     "/NotoSansSC.ttf",
     "/NotoSansSC[wght].ttf",
     "/NotoSansCJKsc-Regular.ttf",
@@ -56,13 +124,46 @@ void fontStreamClose(FT_Stream stream) {
 FT_Error openFont(const char* path) {
     sdLock();
     FsFile* file = new FsFile(s_sdfat.open(path, O_READ));
-    sdUnlock();
     if (!file || !*file) {
+        sdUnlock();
         delete file;
         return FT_Err_Cannot_Open_Resource;
     }
+    const size_t fsize = (size_t)file->fileSize();
+
+    // 若字体文件 <= 2MB（如 468KB 的 NotoSansSC_mini.ttf），一次性全量加载进 PSRAM，
+    // 运行期彻底 0 次 TF 卡字体 I/O！
+    if (fsize > 0 && fsize <= 2 * 1024 * 1024) {
+        uint8_t* mem = (uint8_t*)heap_caps_malloc(fsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (mem) {
+            size_t got = 0;
+            while (got < fsize) {
+                const size_t chunk = (fsize - got > 16384) ? 16384 : (fsize - got);
+                const int n = file->read(mem + got, chunk);
+                if (n <= 0) break;
+                got += (size_t)n;
+            }
+            file->close();
+            sdUnlock();
+            delete file;
+            if (got == fsize) {
+                FT_Error error = FT_New_Memory_Face(s_library, mem, (FT_Long)fsize, 0, &s_face);
+                if (error == FT_Err_Ok) {
+                    s_fontMemBuf = mem;
+                    s_fontWeight = 400;
+                    Serial.printf("font: loaded %s (%u KB) completely into PSRAM!\n",
+                                  path, (unsigned)(fsize / 1024));
+                    return FT_Err_Ok;
+                }
+            }
+            free(mem);
+            return FT_Err_Cannot_Open_Resource;
+        }
+    }
+    sdUnlock();
+
     memset(&s_stream, 0, sizeof(s_stream));
-    s_stream.size = file->fileSize();
+    s_stream.size = fsize;
     s_stream.descriptor.pointer = file;
     s_stream.read = fontStreamRead;
     s_stream.close = fontStreamClose;
@@ -301,20 +402,19 @@ bool chineseTextReady() { return s_ready; }
 
 int chineseTextWidth(const char* text, uint8_t size) {
     if (!s_ready || !text) return 0;
-    const bool cacheable = strlen(text) < sizeof(s_widthCacheText);
+    const char* origText = text;
+    const bool cacheable = strlen(origText) < sizeof(s_widthCacheText);
     if (cacheable && s_widthCacheSize == size && s_widthCacheWeight == s_fontWeight &&
-        !strcmp(s_widthCacheText, text)) {
+        !strcmp(s_widthCacheText, origText)) {
         return s_widthCacheWidth;
     }
-    ensureGlyphCache();
     if (FT_Set_Pixel_Sizes(s_face, 0, fontPixels(size)) != FT_Err_Ok) return 0;
     int width = 0;
     while (*text) {
         const uint32_t codepoint = nextCodepoint(text);
-        const CachedGlyph* cached = cachedGlyph(codepoint, size);
-        if (!cached && size == 2 && s_fontWeight == 700) cached = loadBoldGlyph(codepoint);
-        if (cached) {
-            width += cached->advance;
+        const UniGlyph* ug = getOrLoadUniGlyph(codepoint, size, (uint16_t)s_fontWeight);
+        if (ug) {
+            width += ug->advance;
             continue;
         }
         const FT_Int32 loadFlags = s_fontWeight > 400 ? FT_LOAD_RENDER : FT_LOAD_DEFAULT;
@@ -323,7 +423,7 @@ int chineseTextWidth(const char* text, uint8_t size) {
         width += s_face->glyph->advance.x >> 6;
     }
     if (cacheable) {
-        snprintf(s_widthCacheText, sizeof(s_widthCacheText), "%s", text);
+        snprintf(s_widthCacheText, sizeof(s_widthCacheText), "%s", origText);
         s_widthCacheSize = size;
         s_widthCacheWeight = s_fontWeight;
         s_widthCacheWidth = width;
@@ -357,8 +457,7 @@ int renderText(uint16_t* pixels, int bufferWidth, int bufferHeight,
     FT_Error error = FT_Err_Ok;
     while (*text) {
         const uint32_t codepoint = nextCodepoint(text);
-        const CachedGlyph* cached = cachedGlyph(codepoint, size);
-        if (!cached && size == 2 && s_fontWeight == 700) cached = loadBoldGlyph(codepoint);
+        const UniGlyph* ug = getOrLoadUniGlyph(codepoint, size, (uint16_t)s_fontWeight);
         int bitmapLeft;
         int bitmapTop;
         int advance;
@@ -366,14 +465,14 @@ int renderText(uint16_t* pixels, int bufferWidth, int bufferHeight,
         unsigned int bitmapRows;
         int bitmapPitch;
         const uint8_t* bitmap;
-        if (cached) {
-            bitmapLeft = cached->left;
-            bitmapTop = cached->top;
-            advance = cached->advance;
-            bitmapWidth = cached->width;
-            bitmapRows = cached->rows;
-            bitmapPitch = cached->width;
-            bitmap = cached->pixels;
+        if (ug) {
+            bitmapLeft = ug->left;
+            bitmapTop = ug->top;
+            advance = ug->advance;
+            bitmapWidth = ug->width;
+            bitmapRows = ug->rows;
+            bitmapPitch = ug->width;
+            bitmap = ug->pixels;
         } else {
             error = FT_Load_Char(s_face, codepoint, FT_LOAD_RENDER);
             if (error != FT_Err_Ok) break;

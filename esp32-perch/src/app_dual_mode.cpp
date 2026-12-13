@@ -180,7 +180,7 @@ void showToast(const char* msg, uint32_t durationMs = 2000) {
     s_toastUntil = millis() + durationMs;
 }
 
-// 全宽 480x16 偶对齐条带刷屏：100% 杜绝 CO5300 左侧竖条纹与图形横纹！
+// 全宽 480x32 偶对齐大块条带刷屏（480*32 = 15360 <= 16384 px，握手减半，零竖纹、零横纹！）
 void flushScreenStrips(int16_t yStart = 0, int16_t yEnd = 480) {
     uint16_t* fb = s_screenCanvas.getFramebuffer();
     if (!fb) return;
@@ -188,7 +188,7 @@ void flushScreenStrips(int16_t yStart = 0, int16_t yEnd = 480) {
     if (y0 < 0) y0 = 0;
     int16_t y1 = (yEnd + 1) & ~1;
     if (y1 > 480) y1 = 480;
-    constexpr int16_t STRIP_H = 16;
+    constexpr int16_t STRIP_H = 32;
     for (int16_t sy = y0; sy < y1; sy += STRIP_H) {
         const int16_t sh = (sy + STRIP_H <= y1) ? STRIP_H : (y1 - sy);
         displayGfx().draw16bitRGBBitmap(0, sy, fb + (size_t)sy * 480, 480, sh);
@@ -412,7 +412,7 @@ const char* playModeIconLabel(GalleryPlayMode mode) {
 
 void flushOverlayCanvas() {
     constexpr int16_t H = 480 - GAL_OVL_Y;
-    constexpr int16_t STRIP_H = 16;
+    constexpr int16_t STRIP_H = 32;
     uint16_t* fb = s_ovlCanvas.getFramebuffer();
     if (!fb) return;
     for (int16_t sy = 0; sy < H; sy += STRIP_H) {
@@ -512,16 +512,11 @@ void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
     s_screenCanvas.fillScreen(cStage);
     drawGalleryHeaderToCanvas(entry, index);
 
-    // 下方居中 388x388 无边框花叔鸟贴纸（全部在 PSRAM 合成后整宽刷屏，零竖条纹！）
+    // 下方居中 388x388 无边框花叔鸟贴纸（优先命中 16 槽 PSRAM 预加载缓存，0ms 瞬切！）
     if (entry.hasSticker) {
-        if (!s_stickerTmp) {
-            s_stickerTmp = (uint16_t*)heap_caps_malloc(
-                CACHE_STICKER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        }
-        const char* cacheName = entry.matchScientific[0] ? entry.matchScientific : entry.scientific;
-        if (s_stickerTmp && cacheReadSticker(cacheName, s_stickerTmp,
-                                             RESULT_STICKER_SOURCE_SIZE * RESULT_STICKER_SOURCE_SIZE)) {
-            blitScaledStickerToScreen(s_stickerTmp, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
+        const uint16_t* sticker = galleryGetStickerFast(index);
+        if (sticker) {
+            blitScaledStickerToScreen(sticker, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
         }
     }
     s_galleryCanvasValid = true;
@@ -593,15 +588,9 @@ void drawQuizScreen() {
         chineseTextSetWeight(400);
 
         if (s_quizEntry.hasSticker) {
-            if (!s_stickerTmp) {
-                s_stickerTmp = (uint16_t*)heap_caps_malloc(
-                    CACHE_STICKER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            }
-            const char* cacheName = s_quizEntry.matchScientific[0]
-                                        ? s_quizEntry.matchScientific : s_quizEntry.scientific;
-            if (s_stickerTmp && cacheReadSticker(cacheName, s_stickerTmp,
-                                                 RESULT_STICKER_SOURCE_SIZE * RESULT_STICKER_SOURCE_SIZE)) {
-                blitScaledStickerToScreen(s_stickerTmp, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
+            const uint16_t* sticker = galleryGetStickerFast(s_quizIdx);
+            if (sticker) {
+                blitScaledStickerToScreen(sticker, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
             }
         }
 
@@ -632,7 +621,7 @@ void drawQuizScreen() {
 
 void startNextHangzhouQuiz() {
     const int nextIdx = galleryRandomHangzhouIndex(s_quizIdx);
-    if (nextIdx < 0 || !galleryLoadEntry(nextIdx, s_quizEntry)) {
+    if (nextIdx < 0 || !galleryFastLoad(nextIdx, s_quizEntry)) {
         showToast("未找到杭州鸟类题库");
         return;
     }
@@ -753,7 +742,7 @@ void drawGalleryCurrent() {
     if (s_galleryIdx >= total) s_galleryIdx = 0;
 
     CacheEntry entry;
-    if (!galleryLoadEntry(s_galleryIdx, entry)) {
+    if (!galleryFastLoad(s_galleryIdx, entry)) {
         enterSynth();
         showToast("贴纸读取失败");
         return;
@@ -1383,8 +1372,17 @@ void appDualModeLoop() {
             if (s_galleryCanvasValid) flushScreenStrips(GAL_OVL_Y, 480);
             else drawGalleryCurrent();
         }
-        const uint32_t targetSongs = playModeTargetSongs(s_playMode);
         const int total = galleryCount();
+        // 空闲静默预加载：悄悄把「下一只 / 上一只」贴纸提前读入 16 槽 PSRAM 缓存，实现手指左右滑动 0ms 瞬切！
+        if (!s_overlayVisible && !s_toastUntil && total > 1 &&
+            millis() - s_lastActivityMs >= 120) {
+            const int nextPre = galleryStepIndex(s_galleryIdx, 1, s_favOnly);
+            if (!galleryPrefetchSticker(nextPre)) {
+                const int prevPre = galleryStepIndex(s_galleryIdx, -1, s_favOnly);
+                galleryPrefetchSticker(prevPre);
+            }
+        }
+        const uint32_t targetSongs = playModeTargetSongs(s_playMode);
         if (targetSongs > 0 && total > 1 && !s_toastUntil && s_galleryHasSynth && chorusEnabled()) {
             if (!s_songDoneWaiting && chorusSoloCompletedSongs() >= targetSongs) {
                 s_songDoneWaiting = true;

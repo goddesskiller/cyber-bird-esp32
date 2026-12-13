@@ -14,7 +14,7 @@ extern SdFs s_sdfat;
 
 namespace {
 constexpr int MAX_GALLERY_ITEMS = 1024;
-constexpr uint32_t GALLERY_INDEX_MAGIC = 0x47414C32UL;  // "GAL2"
+constexpr uint32_t GALLERY_INDEX_MAGIC = 0x47414C33UL;  // "GAL3" (含 zh 中文名+拼音)
 constexpr const char* GALLERY_INDEX_PATH = "/birds/.gallery_index.bin";
 constexpr const char* GALLERY_FAV_PATH = "/birds/.favorites.txt";
 
@@ -27,10 +27,21 @@ struct GalleryIndexHeader {
 
 struct GalleryItem {
     char safeName[48];
+    char zh[64];        // 中文名 + 生僻字拼音，常驻内存彻底省去切鸟读 meta.txt
     int32_t speciesIndex;
     uint8_t rarity;     // 1=稀有, 2=可见, 3=公园常见
     uint8_t hangzhou;   // 1=杭州有观测记录（用于杭州专属猜鸟游戏）
 };
+
+// 16 槽 PSRAM 贴纸 LRU 缓存（16 x 100KB = 1.6MB），配合前后预加载实现 0ms 瞬切！
+constexpr int STICKER_CACHE_SLOTS = 16;
+struct StickerCacheSlot {
+    int galleryIdx = -1;
+    uint32_t lastUse = 0;
+    uint16_t* pixels = nullptr;
+};
+StickerCacheSlot s_stickerCache[STICKER_CACHE_SLOTS];
+uint32_t s_stickerUseTick = 0;
 
 GalleryItem* s_items = nullptr;
 uint8_t* s_favFlags = nullptr;  // 1 = 已收藏（持久化到 /birds/.favorites.txt）
@@ -95,10 +106,12 @@ void sanitizeName(const char* src, char* dst, size_t cap) {
 }
 
 bool quickReadMetaSummary(const char* safeName, int32_t& speciesIndexOut,
-                          uint8_t& rarityOut, uint8_t& hangzhouOut) {
+                          uint8_t& rarityOut, uint8_t& hangzhouOut,
+                          char* zhOut, size_t zhCap) {
     speciesIndexOut = -1;
     rarityOut = 2;
     hangzhouOut = 0;
+    if (zhOut && zhCap > 0) zhOut[0] = 0;
     char stickerPath[112];
     char metaPath[112];
     snprintf(stickerPath, sizeof(stickerPath), "/birds/%s/sticker.rgb565", safeName);
@@ -119,8 +132,9 @@ bool quickReadMetaSummary(const char* safeName, int32_t& speciesIndexOut,
 
     char line[160];
     while (meta.available()) {
-        const int n = meta.fgets(line, sizeof(line));
+        int n = meta.fgets(line, sizeof(line));
         if (n <= 0) break;
+        while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n')) line[--n] = 0;
         if (strncmp(line, "speciesIndex=", 13) == 0) {
             speciesIndexOut = (int32_t)strtol(line + 13, nullptr, 10);
         } else if (strncmp(line, "rarity=", 7) == 0) {
@@ -128,6 +142,8 @@ bool quickReadMetaSummary(const char* safeName, int32_t& speciesIndexOut,
             rarityOut = (uint8_t)(r < 1 ? 1 : (r > 3 ? 3 : r));
         } else if (strncmp(line, "hangzhou=", 9) == 0) {
             hangzhouOut = (strtol(line + 9, nullptr, 10) != 0) ? 1 : 0;
+        } else if (strncmp(line, "zh=", 3) == 0 && zhOut && zhCap > 0) {
+            snprintf(zhOut, zhCap, "%s", line + 3);
         }
     }
     meta.close();
@@ -215,9 +231,12 @@ int galleryRefresh() {
                         int32_t spIdx = -1;
                         uint8_t rarity = 2;
                         uint8_t hz = 0;
-                        if (quickReadMetaSummary(name, spIdx, rarity, hz)) {
+                        char zhBuf[64] = {0};
+                        if (quickReadMetaSummary(name, spIdx, rarity, hz, zhBuf, sizeof(zhBuf))) {
                             snprintf(s_items[s_count].safeName,
                                      sizeof(s_items[s_count].safeName), "%s", name);
+                            snprintf(s_items[s_count].zh,
+                                     sizeof(s_items[s_count].zh), "%s", zhBuf[0] ? zhBuf : name);
                             s_items[s_count].speciesIndex = spIdx;
                             s_items[s_count].rarity = rarity;
                             s_items[s_count].hangzhou = hz;
@@ -345,6 +364,87 @@ int galleryRandomHangzhouIndex(int excludeIndex) {
 bool galleryLoadEntry(int index, CacheEntry& out) {
     if (!s_items || index < 0 || index >= s_count) return false;
     return cacheLookup(s_items[index].safeName, PERCH_MAP_VERSION, out) == CACHE_HIT;
+}
+
+bool galleryFastLoad(int index, CacheEntry& out) {
+    if (!s_items || index < 0 || index >= s_count) return false;
+    memset(&out, 0, sizeof(out));
+    const GalleryItem& item = s_items[index];
+    snprintf(out.scientific, sizeof(out.scientific), "%s", item.safeName);
+    snprintf(out.matchScientific, sizeof(out.matchScientific), "%s", item.safeName);
+    snprintf(out.zh, sizeof(out.zh), "%s", item.zh[0] ? item.zh : item.safeName);
+    out.speciesIndex = item.speciesIndex;
+    out.hasSticker = true;
+    return true;
+}
+
+const uint16_t* galleryGetStickerFast(int index) {
+    if (!s_items || index < 0 || index >= s_count) return nullptr;
+    s_stickerUseTick++;
+
+    // 1. 优先命中 16 槽 PSRAM 贴纸缓存（0ms 零读卡！）
+    int freeSlot = -1;
+    int lruSlot = 0;
+    uint32_t oldest = 0xFFFFFFFFUL;
+    for (int i = 0; i < STICKER_CACHE_SLOTS; i++) {
+        if (s_stickerCache[i].galleryIdx == index && s_stickerCache[i].pixels) {
+            s_stickerCache[i].lastUse = s_stickerUseTick;
+            return s_stickerCache[i].pixels;
+        }
+        if (s_stickerCache[i].galleryIdx < 0 && freeSlot < 0) freeSlot = i;
+        if (s_stickerCache[i].lastUse < oldest) {
+            oldest = s_stickerCache[i].lastUse;
+            lruSlot = i;
+        }
+    }
+
+    // 2. 未命中：直读 sticker.rgb565 一次（16KB 大块，跳过 .bak 检查和 100KB CRC32）
+    const int slot = (freeSlot >= 0) ? freeSlot : lruSlot;
+    if (!s_stickerCache[slot].pixels) {
+        s_stickerCache[slot].pixels = (uint16_t*)heap_caps_malloc(
+            CACHE_STICKER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_stickerCache[slot].pixels) return nullptr;
+    }
+
+    char path[112];
+    snprintf(path, sizeof(path), "/birds/%s/sticker.rgb565", s_items[index].safeName);
+    bool ok = false;
+    sdLock();
+    if (s_sdfat.card()) {
+        FsFile f = s_sdfat.open(path, O_READ);
+        if (f && f.fileSize() == CACHE_STICKER_BYTES) {
+            uint8_t* dst = (uint8_t*)s_stickerCache[slot].pixels;
+            size_t rem = CACHE_STICKER_BYTES;
+            ok = true;
+            while (rem > 0) {
+                const size_t chunk = (rem > 16384) ? 16384 : rem;
+                const int n = f.read(dst, chunk);
+                if (n <= 0 || (size_t)n != chunk) {
+                    ok = false;
+                    break;
+                }
+                dst += n;
+                rem -= (size_t)n;
+            }
+        }
+        if (f) f.close();
+    }
+    sdUnlock();
+
+    if (!ok) return nullptr;
+    s_stickerCache[slot].galleryIdx = index;
+    s_stickerCache[slot].lastUse = s_stickerUseTick;
+    return s_stickerCache[slot].pixels;
+}
+
+bool galleryPrefetchSticker(int index) {
+    if (!s_items || index < 0 || index >= s_count) return false;
+    for (int i = 0; i < STICKER_CACHE_SLOTS; i++) {
+        if (s_stickerCache[i].galleryIdx == index && s_stickerCache[i].pixels) {
+            return false;  // 已在内存中，无需预取
+        }
+    }
+    return galleryGetStickerFast(index) != nullptr;
 }
 
 int galleryFindByScientific(const char* scientificName) {

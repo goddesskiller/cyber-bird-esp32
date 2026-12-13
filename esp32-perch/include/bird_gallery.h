@@ -18,6 +18,10 @@ bool galleryToggleFavorite(int index);
 int galleryFavoriteCount();
 int galleryStepIndex(int currentIndex, int delta, bool favoritesOnly);
 bool galleryLoadEntry(int index, CacheEntry& out);
+// 极速 0ms 内存加载（跳过 meta.txt 和 100KB CRC32）+ 16 槽 PSRAM 贴纸缓存与后台预取
+bool galleryFastLoad(int index, CacheEntry& out);
+const uint16_t* galleryGetStickerFast(int index);
+bool galleryPrefetchSticker(int index);
 int galleryFindByScientific(const char* scientificName);
 int galleryFindBySpeciesIndex(int32_t speciesIndex);
 
