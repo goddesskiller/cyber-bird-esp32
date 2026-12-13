@@ -77,6 +77,8 @@ uint32_t s_songDoneAtMs = 0;
 bool s_songDoneWaiting = false;
 bool s_overlayVisible = false;
 uint32_t s_overlayUntil = 0;
+bool s_headerVisible = true;          // 顶部文字自动隐藏：4 秒后消失进入纯净全屏，切鸟或轻点屏幕再出现
+uint32_t s_headerUntil = 0;
 uint32_t s_volToastUntil = 0;
 uint32_t s_hintUntil = 0;  // 首次开机 2.5 秒手势轻引导
 PsramCanvas s_screenCanvas(480, 480, 0, 0);  // 全屏 480x480 PSRAM 离屏缓冲：零竖线、零横纹、零重读卡
@@ -510,13 +512,20 @@ void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
     if (!s_screenCanvas.begin()) return;
     const uint16_t cStage = rgb565(16, 62, 82);   // 与花叔贴纸底色无缝融合
     s_screenCanvas.fillScreen(cStage);
-    drawGalleryHeaderToCanvas(entry, index);
 
-    // 下方居中 388x388 无边框花叔鸟贴纸（优先命中 16 槽 PSRAM 预加载缓存，0ms 瞬切！）
+    const bool showHeader = s_headerVisible || s_overlayVisible;
+    if (showHeader) {
+        drawGalleryHeaderToCanvas(entry, index);
+    }
+
+    // 显示标题时贴纸 388x388 位于标题下方；标题隐藏后变成纯净全屏 424x424 居中满屏赏鸟！
+    const int16_t stSize = showHeader ? GAL_STICKER_SIZE : 424;
+    const int16_t stX = showHeader ? GAL_STICKER_X : 28;
+    const int16_t stY = showHeader ? GAL_STICKER_Y : 28;
     if (entry.hasSticker) {
         const uint16_t* sticker = galleryGetStickerFast(index);
         if (sticker) {
-            blitScaledStickerToScreen(sticker, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
+            blitScaledStickerToScreen(sticker, stX, stY, stSize, cStage);
         }
     }
     s_galleryCanvasValid = true;
@@ -709,8 +718,14 @@ void drawForestOverlay() {
 
 void drawForestScreen() {
     displayGfx().fillScreen(RGB565_BLACK);
-    drawForestHeader();
-    galaxyInit(0, GAL_TITLE_H, 480, 480 - GAL_TITLE_H);
+    const bool showHeader = s_headerVisible || s_overlayVisible;
+    if (showHeader) {
+        drawForestHeader();
+        galaxyInit(0, GAL_TITLE_H, 480, 480 - GAL_TITLE_H);
+    } else {
+        // 顶部文字消失后，整个 480x480 满屏纯黑星空全屏播放！
+        galaxyInit(0, 0, 480, 480);
+    }
     galaxyReset();
     if (s_overlayVisible) {
         drawForestOverlay();
@@ -721,6 +736,8 @@ void enterSynth() {
     s_screen = SCREEN_SYNTH;
     s_toastUntil = 0;
     s_overlayVisible = false;
+    s_headerVisible = true;
+    s_headerUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
     s_volToastUntil = 0;
     galaxySetSpecies(-1);
     audioRestorePlayback();
@@ -752,6 +769,8 @@ void drawGalleryCurrent() {
     s_galleryHasSynth = (entry.speciesIndex >= 0 && entry.speciesIndex < SPECIES_COUNT);
     s_songDoneWaiting = false;
     s_songDoneAtMs = 0;
+    s_headerVisible = true;
+    s_headerUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
     drawGalleryScreen(entry, s_galleryIdx, total);
 
     if (s_playing && s_galleryHasSynth && s_playMode != PLAY_OFF) {
@@ -930,9 +949,16 @@ void handleGalleryTouch() {
             wakeAndTouchActivity();
             s_hintUntil = 0;
             s_volToastUntil = 0;
+            const bool needRedrawHeader = !s_headerVisible;
+            s_headerVisible = true;
+            s_headerUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
             s_overlayVisible = true;
             s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
-            drawGalleryOverlay();
+            if (needRedrawHeader) {
+                drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
+            } else {
+                drawGalleryOverlay();
+            }
         }
         return;
     }
@@ -1053,12 +1079,13 @@ void handleGalleryTouch() {
         return;
     }
 
-    // 点击上方鸟图区域：零读卡秒收起面板回到纯净大图（< 10ms）
+    // 点击上方鸟图区域：立刻收起抽屉和顶部标题进入纯净全屏赏鸟
     if (buttonsTakeTap(0, 0, 480, GAL_OVL_Y)) {
         wakeAndTouchActivity();
         s_overlayVisible = false;
-        if (s_galleryCanvasValid) flushScreenStrips(GAL_OVL_Y, 480);
-        else drawGalleryCurrent();
+        s_headerVisible = false;
+        s_headerUntil = 0;
+        drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
         return;
     }
 }
@@ -1143,9 +1170,13 @@ void handleSynthTouch() {
             return;
         }
         if (buttonsTakeTap(0, 0, 480, 480)) {
+            wakeAndTouchActivity();
             s_volToastUntil = 0;
+            s_headerVisible = true;
+            s_headerUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
             s_overlayVisible = true;
             s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+            drawForestHeader();
             drawForestOverlay();
         }
         return;
@@ -1191,7 +1222,10 @@ void handleSynthTouch() {
         return;
     }
     if (buttonsTakeTap(0, 0, 480, GAL_OVL_Y)) {
+        wakeAndTouchActivity();
         s_overlayVisible = false;
+        s_headerVisible = false;
+        s_headerUntil = 0;
         drawForestScreen();
         return;
     }
@@ -1368,9 +1402,13 @@ void appDualModeLoop() {
         }
         if (s_overlayVisible && millis() >= s_overlayUntil) {
             s_overlayVisible = false;
-            // 零读卡秒关抽屉：直接从全屏 PSRAM 缓冲恢复下半屏（< 10ms）！
-            if (s_galleryCanvasValid) flushScreenStrips(GAL_OVL_Y, 480);
-            else drawGalleryCurrent();
+            s_headerVisible = false;
+            s_headerUntil = 0;
+            drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
+        } else if (!s_overlayVisible && s_headerVisible && s_headerUntil && millis() >= s_headerUntil) {
+            s_headerVisible = false;
+            s_headerUntil = 0;
+            drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
         }
         const int total = galleryCount();
         // 空闲静默预加载：悄悄把「下一只 / 上一只」贴纸提前读入 16 槽 PSRAM 缓存，实现手指左右滑动 0ms 瞬切！
@@ -1400,6 +1438,10 @@ void appDualModeLoop() {
         }
     } else if (s_screen == SCREEN_QUIZ) {
         chorusTick();
+        // 猜鸟模式：自动播放 3 声后停止，手动点击问号可再播放 3 声！
+        if (chorusEnabled() && chorusSoloCompletedSongs() >= 3) {
+            chorusSetEnabled(false);
+        }
         handleQuizTouch();
         if (s_volToastUntil && millis() >= s_volToastUntil) {
             clearMiniVolumeBar(s_quizRevealed ? rgb565(16, 62, 82) : rgb565(22, 108, 146));
@@ -1412,6 +1454,12 @@ void appDualModeLoop() {
         }
         if (s_overlayVisible && millis() >= s_overlayUntil) {
             s_overlayVisible = false;
+            s_headerVisible = false;
+            s_headerUntil = 0;
+            drawForestScreen();
+        } else if (!s_overlayVisible && s_headerVisible && s_headerUntil && millis() >= s_headerUntil) {
+            s_headerVisible = false;
+            s_headerUntil = 0;
             drawForestScreen();
         }
         if (!s_toastUntil && !s_overlayVisible && millis() - s_lastFrameMs >= FRAME_INTERVAL_MS) {

@@ -390,6 +390,10 @@ void audioEnterSafeSilence() {
 }
 
 bool audioRestorePlayback() {
+    // 播放总线已就绪且未被麦克风占用时，直接复用，避免切鸟时重建 I2S 引发静音/杂音！
+    if (s_ready && !s_playbackNeedsRestore && s_tx) {
+        return true;
+    }
     Serial.println("audio: restore begin");
     if (!s_codec && !codecInit()) {
         audioFault("restore ES8311 init failed");
