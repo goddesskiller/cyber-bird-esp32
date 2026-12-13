@@ -13,6 +13,8 @@ idf_component_register(
 # POP_CAP (the keeper's 5-fish cap) is common/tank.h's, the same for the sim and every board: never defined here
 # (tank.h stops a build that does). N_FISH_MAX stays 6, the array bound.
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -ffast-math)
+# Hot frame-rendering & physics paths compiled at -O3 for smooth 40-55fps on 2.16" 480x480 AMOLED
+set_source_files_properties("${COMMON}/render.c" "${COMMON}/tank.c" PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")
 # the frame's fine split on the glass (measurement builds only: `PT_PERF=1 idf.py ...`; never a release build)
 if(DEFINED ENV{PT_PERF})
     target_compile_definitions(${COMPONENT_LIB} PUBLIC PT_PERF)

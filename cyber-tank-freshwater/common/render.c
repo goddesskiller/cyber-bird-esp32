@@ -108,6 +108,12 @@ void render_tap_press_end(void) { g_tap_press_on = false; }
 static double tap_press(const tank_t *t) { return g_tap_press_on && g_tap_press <= t->clock ? g_tap_press : t->clock; }
 #include <math.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define PT_IRAM IRAM_ATTR
+#else
+#define PT_IRAM
+#endif
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -11036,7 +11042,7 @@ static void ring(ctx_t *c, float cx, float cy, float r, uint32_t rgb) {
 
 /* blend one native RGB565 pixel (icon art is pre-colored; no dim - the card
  * ignores night, matching px_blend's use with c->dim = 1) */
-static void px565_blend(ctx_t *c, int x, int y, uint16_t v, int a) {
+static PT_IRAM void px565_blend(ctx_t *c, int x, int y, uint16_t v, int a) {
     if (!CTX_IN(c, x, y)) return;
     if (!OV_PX(c, x, y, (uint32_t)v ^ (uint32_t)a << 16 ^ 0x56500000u)) return;
     uint16_t *p = &CTX_PX(c, x, y), cur = FB_SWAP16(*p);
@@ -11610,7 +11616,7 @@ static void passport_card_draw(ctx_t *c, uint16_t *fb, int stride, const tank_t 
     /* the fields */
     const int FX = PX + PW + 12;
     int vb = t->vis_badge[k];
-    char home[24], hlbl[40], form[24], here[24];
+    char home[24], hlbl[40], form[24], here[36];
     home_fields(t->vis_home[k], t->vis_home_name[k], "来自", hlbl, sizeof hlbl, home, sizeof home);
     snprintf(form, sizeof form, "%s %s", SHAPE_NAMES[f->shape % SHAPE_N], FINS_NAMES[f->fins % FINS_N]);
     float s = (float)(t->clock - t->vis_since[k]);
@@ -16412,7 +16418,7 @@ static void shop_fry_row(ctx_t *c, const tank_t *t, uint16_t *fb, int stride, in
     bool room = progression_fry_room_to_buy(t), can = t->sd_balance >= SD_PRICE_FRY;
     if (k >= 0) { fry_offer_t o; progression_fry_offer(k, &o); fry_draw(fb, stride, 48, top + 16, 0.9f, &o, t->clock); }
     draw_text(c, 76, top + 2, 2, 0xffffff, "鱼苗");
-    if (k < 0) { char l[24]; fry_hours(l, sizeof l); draw_text(c, 76, top + 20, 2, MSP_QUIET, l); }
+    if (k < 0) { char l[36]; fry_hours(l, sizeof l); draw_text(c, 76, top + 20, 2, MSP_QUIET, l); }
     else price_tag(c, 76, top + 20, SD_PRICE_FRY, can && room ? MSP_TEAL : MSP_QUIET);
     const char *b = render_shop_row_word(t, SHOP_ROW_FRY);
     if (k >= 0 && room && can) { button(c, SHP_BTN_X, top, SHP_BTN_W, SHP_BTN_H, MSP_TEAL, MSP_TEAL, b, 2);

@@ -61,6 +61,10 @@ endif()
 # THE APP'S ROOM (0.4.2): the serial console, the battery log, the update page's mode, the Wi-Fi port and the tank
 # link's device side never draw a frame or run the model: compiled for size (tankcore's CMakeLists has the shared ones)
 set_source_files_properties(director.c batlog.c update_mode.c net_port_esp.c link_dev.c blackbox.c blackbox_ring.c blackbox_p4.c PROPERTIES COMPILE_OPTIONS "-Os")
+# Hot QSPI DMA flush path compiled at -O3 (overrides global -Os for faster stripe swap & DMA feed)
+if(CONFIG_POCKET_TANK_DISPLAY_SH8601)
+    set_source_files_properties(display_port_sh8601.c PROPERTIES COMPILE_OPTIONS "-O3")
+endif()
 if(CONFIG_POCKET_TANK_RADIO_HOSTED)   # (0.4.4: lwIP joins the radio image) the radio's own cold files and the model's trailer, the
                                       # codec's start-up (the 0.4.3 size report's cut 4, without the battery, IMU and backlight polls;
                                       # not link_port_hosted.c, whose send and drain run every tick while linked)

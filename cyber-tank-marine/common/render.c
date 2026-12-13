@@ -109,6 +109,12 @@ void render_tap_press_end(void) { g_tap_press_on = false; }
 static double tap_press(const tank_t *t) { return g_tap_press_on && g_tap_press <= t->clock ? g_tap_press : t->clock; }
 #include <math.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define PT_IRAM IRAM_ATTR
+#else
+#define PT_IRAM
+#endif
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -7386,8 +7392,7 @@ typedef struct {
 static piece_t g_pc[PIECES_MAX];
 static bool g_scene_front;                /* the baked scene holds the pieces IN FRONT */
 /* the scene's signature: what the bake depends on (render_tank rebakes on a change) */
-typedef struct { int n, item[PIECES_MAX], cx[PIECES_MAX], z[PIECES_MAX], q[PIECES_MAX]; uint32_t col[PIECES_MAX]; float dim; bool front; bool voff; int lx; int bg; int bgok; } scene_sig_t;   /* (bg: the background, 0.4.1; bgok: it was drawn - 0 when its scratch was refused; voff: the VIGNETTE off, 0.4.2 -
-                                                                                     in what was padding after front, 0 while it is ON: the signature's bytes, and the loop's key, as before) */
+typedef struct { int n, item[PIECES_MAX], cx[PIECES_MAX], z[PIECES_MAX], q[PIECES_MAX]; uint32_t col[PIECES_MAX]; float dim; bool front; bool voff; uint8_t rtype; uint8_t rrock; int lx; int bg; int bgok; } scene_sig_t;   /* (bg: 0.4.1; voff + rtype + rrock ride in front's 3-byte padding) */
 _Static_assert(sizeof(scene_sig_t) == sizeof(int) * (1 + 4 * PIECES_MAX) + sizeof(uint32_t) * PIECES_MAX + sizeof(float) + 4 * sizeof(int), "scene_sig_t: voff rides in front's padding");
 static scene_sig_t g_sig; static bool g_sig_ok;
 /* THE PATCH (0.3.9.4, with THE GRASS LOOP's pieces below): the pieces' masks of the scene before the last bake, kept at bake_scene for the
@@ -7769,6 +7774,7 @@ static void draw_scene(const tank_t *t, uint16_t *fb, int stride, float dim) {
  * and the backdrop decor on top, vignetted per pixel. Fills the vignette LUT on the
  * way. Bake-only: fidelity here costs nothing per frame. The light shafts
  * are gone (2026-09-01, Strato: they never looked good on this screen). */
+static void draw_reef_static(ctx_t *c, const tank_t *t);
 static void bake_scene(const tank_t *t, uint16_t *sc, float dim) {
     static const uint8_t bayer[4][4] = { {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
     /* the bake is the scene's own: nothing of a FRAME stands before the pieces in it. Called outside a frame (the boot show's scenes and
@@ -7842,6 +7848,7 @@ static void bake_scene(const tank_t *t, uint16_t *sc, float dim) {
     const bool baking = g_baking; g_baking = true;  /* (the lantern keeps off no piece above it: those are painted after it - coral-sliver, 2026-11-02) */
     for (int k = 0; k < g_npc; k++)                 /* the pieces, back to front, each recording its mask */
         if (g_pc[k].baked) pc_draw(&c, t, k, true, true);
+    draw_reef_static(&c, t);                         /* bake static biotope sand/roots/pebbles & back live rocks once! */
     g_baking = baking;
     g_gl_pm_cur_sig = g_sig;
     g_keep_on = keep_on; g_bedm_on = bedm_on; g_fbg_on = fbg_on; g_guard = guard; g_guard_who = guard_who; g_clip_k = clip_k; g_under = under;
@@ -10773,40 +10780,17 @@ static void draw_reef_rock_layer(ctx_t *c, int style, bool front, bool night, bo
     }
 }
 
-static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
+static void draw_reef_static(ctx_t *c, const tank_t *t) {
     int tt = reef_tank_type();
-    if (tt == TANK_TYPE_FRESH) return;
     bool nt = t->night != 0;
     float w = (float)TANK_W, bot = (float)TANK_BOT;
-    float clk = anim(t);
 
     if (tt == TANK_TYPE_REEF || tt == TANK_TYPE_FOT || tt == TANK_TYPE_CICHLID) {
-        /* Crisp white marine/rift-lake coral sand bed */
+        /* Crisp white marine/rift-lake coral sand bed (baked once into g_scene!) */
         uint32_t s_top = nt ? 0x243440 : 0x9cb4c2;
         uint32_t s_bot = nt ? 0x16222a : 0x768d9b;
         fill_ellipse(c, w * 0.50f, bot + 2.0f, w * 0.62f, 22.0f, s_bot, 245);
         fill_ellipse(c, w * 0.50f, bot - 5.0f, w * 0.58f, 12.0f, s_top, 235);
-        /* Gentle localized blue-violet actinic light shafts at top (intensified in Actinic mode) */
-        if ((tt == TANK_TYPE_REEF || reef_actinic_on()) && !nt) {
-            int al = reef_actinic_on() ? 52 : 24;
-            uint32_t beam = reef_actinic_on() ? 0x1e48ff : 0x2a5bff;
-            for (int r = 0; r < 3; r++) {
-                float x0 = w * (0.22f + r * 0.28f) + sinf(clk * 0.5f + r) * 8.0f;
-                float px[4] = { x0 - 16.0f, x0 + 16.0f, x0 + 46.0f, x0 - 46.0f };
-                float py[4] = { 0.0f, 0.0f, bot * 0.66f, bot * 0.66f };
-                fill_poly_a(c, px, py, 4, beam, al);
-            }
-        }
-        /* Wave-maker current streaks when Med / Strong wave mode is on */
-        if (reef_wave_mode() > REEF_WAVE_GENTLE) {
-            float spd = 38.0f * reef_wave_strength();
-            int nst = reef_wave_mode() == REEF_WAVE_STRONG ? 7 : 4;
-            for (int s = 0; s < nst; s++) {
-                float sx = fmodf(clk * (spd + s * 7.0f) + s * 83.0f, w + 70.0f) - 35.0f;
-                float sy = 50.0f + s * 36.0f + sinf(clk * 2.0f + s) * 6.0f;
-                fill_ellipse(c, sx, sy, 18.0f, 1.3f, reef_actinic_on() ? 0x70a8ff : 0x8be4f0, nt ? 22 : 52);
-            }
-        }
     } else if (tt == TANK_TYPE_BLACKWATER) {
         /* Amazonian Blackwater: warm sandy floor + amber tannin sunbeams + driftwood branch + fallen almond leaves */
         fill_ellipse(c, w * 0.50f, bot + 2.0f, w * 0.62f, 20.0f, nt ? 0x1a140c : 0x5c4426, 245);
@@ -10819,7 +10803,6 @@ static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
                 fill_poly_a(c, px, py, 4, 0xd4882a, 34);
             }
         }
-        /* Sweeping Amazon driftwood root */
         uint32_t wood = nt ? 0x1c120a : 0x4a2f1a, wood_hi = nt ? 0x2b1c10 : 0x6b4528;
         float wx[4] = { w * 0.08f, w * 0.16f, w * 0.56f, w * 0.48f };
         float wy[4] = { bot - 8.0f, bot - 14.0f, bot - 72.0f, bot - 78.0f };
@@ -10827,12 +10810,11 @@ static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
         float bx[4] = { w * 0.34f, w * 0.40f, w * 0.74f, w * 0.70f };
         float by[4] = { bot - 46.0f, bot - 42.0f, bot - 16.0f, bot - 22.0f };
         fill_poly(c, bx, by, 4, wood_hi);
-        /* Fallen Indian almond leaves on the sand */
         const float lx[5] = { 0.18f, 0.35f, 0.54f, 0.72f, 0.85f };
         for (int i = 0; i < 5; i++)
             fill_ellipse(c, w * lx[i], bot - 7.0f - (i % 2) * 3.0f, 13.0f, 4.2f, (i & 1) ? 0x6b3a1c : 0x874e24, 230);
     } else if (tt == TANK_TYPE_STREAM) {
-        /* Mountain Stream: smooth river pebbles & flowing horizontal current streaks */
+        /* Mountain Stream: smooth river pebbles (baked once!) */
         fill_ellipse(c, w * 0.50f, bot + 2.0f, w * 0.62f, 20.0f, nt ? 0x1b2422 : 0x4d5a56, 245);
         const float peb[8][4] = {
             { 0.10f, -8, 22, 11 }, { 0.24f, -10, 26, 13 }, { 0.38f, -7, 19, 9 },
@@ -10844,32 +10826,13 @@ static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
             fill_ellipse(c, w * peb[i][0], bot + peb[i][1], peb[i][2], peb[i][3], pc, 245);
             fill_ellipse(c, w * peb[i][0] - 3.0f, bot + peb[i][1] - 3.0f, peb[i][2] * 0.55f, peb[i][3] * 0.45f, nt ? 0x354642 : 0x8ca09a, 160);
         }
-        /* Subtle horizontal stream current streaks */
-        for (int s = 0; s < 5; s++) {
-            float sx = fmodf(clk * (48.0f + s * 9.0f) + s * 97.0f, w + 80.0f) - 40.0f;
-            float sy = 55.0f + s * 46.0f;
-            fill_ellipse(c, sx, sy, 22.0f, 1.3f, 0x8be4f0, nt ? 24 : 52);
-        }
     } else if (tt == TANK_TYPE_JELLY) {
-        /* Deep-sea Fluorescent Jellyfish Kreisel Tank: abyssal indigo floor + luminous circular current */
         fill_ellipse(c, w * 0.50f, bot + 4.0f, w * 0.62f, 22.0f, 0x0b1026, 245);
-        if (!nt) {
-            float pulse = 0.5f + 0.5f * sinf(clk * 1.2f);
-            uint32_t glow = reef_actinic_on() ? 0x3b28ff : 0x1a5cff;
-            fill_ellipse(c, w * 0.50f, bot * 0.42f, w * 0.44f, bot * 0.36f, glow, (int)(26 + pulse * 14));
-            for (int k = 0; k < 6; k++) {
-                float ang = clk * 0.55f + k * 1.047f;
-                float rx = w * 0.50f + cosf(ang) * (w * 0.34f);
-                float ry = bot * 0.46f + sinf(ang) * (bot * 0.30f);
-                fill_ellipse(c, rx, ry, 3.2f, 3.2f, 0x7ee8ff, 95);
-            }
-        }
     } else if (tt == TANK_TYPE_MANGROVE) {
-        /* Brackish Mangrove Estuary: warm olive-tan mudflat + arching aerial prop roots from both corners */
+        /* Brackish Mangrove Estuary: warm olive-tan mudflat + arching aerial prop roots (baked once!) */
         fill_ellipse(c, w * 0.50f, bot + 2.0f, w * 0.62f, 22.0f, nt ? 0x1a1c14 : 0x625a3c, 245);
         fill_ellipse(c, w * 0.50f, bot - 5.0f, w * 0.58f, 11.0f, nt ? 0x26281c : 0x7c724d, 230);
         uint32_t root = nt ? 0x20180e : 0x523920, root_hi = nt ? 0x2e2315 : 0x6f4e2c;
-        /* Left mangrove prop roots dipping from top-left into sand */
         const float lroots[3][4] = {
             { 0.04f, 0.14f, 0.20f, 0.24f },
             { 0.10f, 0.19f, 0.30f, 0.34f },
@@ -10880,7 +10843,6 @@ static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
             float ry[4] = { 0.0f, 0.0f, bot - 8.0f, bot - 8.0f };
             fill_poly(c, rx, ry, 4, (r & 1) ? root_hi : root);
         }
-        /* Right mangrove prop roots dipping from top-right into sand */
         const float rroots[2][4] = {
             { 0.86f, 0.96f, 0.82f, 0.78f },
             { 0.90f, 0.98f, 0.92f, 0.88f }
@@ -10897,6 +10859,54 @@ static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
                 float py[4] = { 0.0f, 0.0f, bot * 0.68f, bot * 0.68f };
                 fill_poly_a(c, px, py, 4, 0x9ec87a, 24);
             }
+        }
+    }
+    /* Bake the large porous back live-rock layer once into g_scene (huge FPS win on ESP32-S3!) */
+    draw_reef_rock_layer(c, reef_rock_style(), false, nt, tt == TANK_TYPE_CICHLID);
+}
+
+static void draw_tank_type_env(ctx_t *c, const tank_t *t) {
+    int tt = reef_tank_type();
+    if (tt == TANK_TYPE_FRESH) return;
+    bool nt = t->night != 0;
+    float w = (float)TANK_W, bot = (float)TANK_BOT;
+    float clk = anim(t);
+
+    if (tt == TANK_TYPE_REEF || tt == TANK_TYPE_FOT || tt == TANK_TYPE_CICHLID) {
+        if ((tt == TANK_TYPE_REEF || reef_actinic_on()) && !nt) {
+            int al = reef_actinic_on() ? 52 : 24;
+            uint32_t beam = reef_actinic_on() ? 0x1e48ff : 0x2a5bff;
+            for (int r = 0; r < 3; r++) {
+                float x0 = w * (0.22f + r * 0.28f) + sinf(clk * 0.5f + r) * 8.0f;
+                float px[4] = { x0 - 16.0f, x0 + 16.0f, x0 + 46.0f, x0 - 46.0f };
+                float py[4] = { 0.0f, 0.0f, bot * 0.66f, bot * 0.66f };
+                fill_poly_a(c, px, py, 4, beam, al);
+            }
+        }
+        if (reef_wave_mode() > REEF_WAVE_GENTLE) {
+            float spd = 38.0f * reef_wave_strength();
+            int nst = reef_wave_mode() == REEF_WAVE_STRONG ? 7 : 4;
+            for (int s = 0; s < nst; s++) {
+                float sx = fmodf(clk * (spd + s * 7.0f) + s * 83.0f, w + 70.0f) - 35.0f;
+                float sy = 50.0f + s * 36.0f + sinf(clk * 2.0f + s) * 6.0f;
+                fill_ellipse(c, sx, sy, 18.0f, 1.3f, reef_actinic_on() ? 0x70a8ff : 0x8be4f0, nt ? 22 : 52);
+            }
+        }
+    } else if (tt == TANK_TYPE_STREAM) {
+        for (int s = 0; s < 5; s++) {
+            float sx = fmodf(clk * (48.0f + s * 9.0f) + s * 97.0f, w + 80.0f) - 40.0f;
+            float sy = 55.0f + s * 46.0f;
+            fill_ellipse(c, sx, sy, 22.0f, 1.3f, 0x8be4f0, nt ? 24 : 52);
+        }
+    } else if (tt == TANK_TYPE_JELLY && !nt) {
+        float pulse = 0.5f + 0.5f * sinf(clk * 1.2f);
+        uint32_t glow = reef_actinic_on() ? 0x3b28ff : 0x1a5cff;
+        fill_ellipse(c, w * 0.50f, bot * 0.42f, w * 0.44f, bot * 0.36f, glow, (int)(26 + pulse * 14));
+        for (int k = 0; k < 6; k++) {
+            float ang = clk * 0.55f + k * 1.047f;
+            float rx = w * 0.50f + cosf(ang) * (w * 0.34f);
+            float ry = bot * 0.46f + sinf(ang) * (bot * 0.30f);
+            fill_ellipse(c, rx, ry, 3.2f, 3.2f, 0x7ee8ff, 95);
         }
     }
 }
@@ -10955,6 +10965,7 @@ static void draw_daylight_cycle(ctx_t *c, const tank_t *t) {
 
 static void draw_reef_back(ctx_t *c, const tank_t *t) {
     bool nt = t->night != 0;
+    if (!g_scene) draw_reef_static(c, t);
     draw_tank_type_env(c, t);
     draw_daylight_cycle(c, t);
     /* Subtle murky top-water haze cue when Nitrate NO3 >= 25 ppm (fast localized ellipse) */
@@ -10962,7 +10973,6 @@ static void draw_reef_back(ctx_t *c, const tank_t *t) {
         int ma = (int)fminf(55.0f, (reef_water()->no3 - 22.0f) * 2.0f);
         fill_ellipse(c, TANK_W * 0.5f, 34.0f, TANK_W * 0.65f, 52.0f, 0x3a4d1e, ma);
     }
-    draw_reef_rock_layer(c, reef_rock_style(), false, nt, reef_tank_type() == TANK_TYPE_CICHLID);
     /* Draw placed corals ONLY when current tank type allows corals (e.g. Reef Tank; hidden in FOT/Freshwater!) */
     if (reef_allows_corals()) {
         float clk = anim(t);
@@ -11378,6 +11388,7 @@ static void render_tank_(const tank_t *t, uint16_t *fb, int stride) {
             if (p) { bg_scratch_give(p); g_bg_short = false; }
         }
         sig.dim = dim; sig.front = front; sig.lx = g_pk_lx + (g_lt_n > 1 ? (lt1()->lx + 1) * 4096 : 0); sig.bg = g_bg; sig.bgok = !g_bg_short; sig.voff = !g_vig_on;
+        sig.rtype = (uint8_t)reef_tank_type(); sig.rrock = (uint8_t)reef_rock_style();
         if (!g_sig_ok || memcmp(&sig, &g_sig, sizeof sig) || g_scene_dim != dim) {
             g_sig = sig; g_sig_ok = true; g_scene_front = front;
             /* rebuild the static scene with the vignette baked in (the
@@ -12341,7 +12352,7 @@ static void ring(ctx_t *c, float cx, float cy, float r, uint32_t rgb) {
 
 /* blend one native RGB565 pixel (icon art is pre-colored; no dim - the card
  * ignores night, matching px_blend's use with c->dim = 1) */
-static void px565_blend(ctx_t *c, int x, int y, uint16_t v, int a) {
+static PT_IRAM void px565_blend(ctx_t *c, int x, int y, uint16_t v, int a) {
     if (!CTX_IN(c, x, y)) return;
     if (!OV_PX(c, x, y, (uint32_t)v ^ (uint32_t)a << 16 ^ 0x56500000u)) return;
     uint16_t *p = &CTX_PX(c, x, y), cur = FB_SWAP16(*p);
@@ -12915,7 +12926,7 @@ static void passport_card_draw(ctx_t *c, uint16_t *fb, int stride, const tank_t 
     /* the fields */
     const int FX = PX + PW + 12;
     int vb = t->vis_badge[k];
-    char home[24], hlbl[40], form[24], here[24];
+    char home[24], hlbl[40], form[24], here[36];
     home_fields(t->vis_home[k], t->vis_home_name[k], "来自", hlbl, sizeof hlbl, home, sizeof home);
     snprintf(form, sizeof form, "%s %s", SHAPE_NAMES[f->shape % SHAPE_N], FINS_NAMES[f->fins % FINS_N]);
     float s = (float)(t->clock - t->vis_since[k]);
@@ -18053,7 +18064,7 @@ static void shop_fry_row(ctx_t *c, const tank_t *t, uint16_t *fb, int stride, in
     bool room = progression_fry_room_to_buy(t), can = t->sd_balance >= SD_PRICE_FRY;
     if (k >= 0) { fry_offer_t o; progression_fry_offer(k, &o); fry_draw(fb, stride, 48, top + 16, 0.9f, &o, t->clock); }
     draw_text(c, 76, top + 2, 2, 0xffffff, "鱼苗");
-    if (k < 0) { char l[24]; fry_hours(l, sizeof l); draw_text(c, 76, top + 20, 2, MSP_QUIET, l); }
+    if (k < 0) { char l[36]; fry_hours(l, sizeof l); draw_text(c, 76, top + 20, 2, MSP_QUIET, l); }
     else price_tag(c, 76, top + 20, SD_PRICE_FRY, can && room ? MSP_TEAL : MSP_QUIET);
     const char *b = render_shop_row_word(t, SHOP_ROW_FRY);
     if (k >= 0 && room && can) { button(c, SHP_BTN_X, top, SHP_BTN_W, SHP_BTN_H, MSP_TEAL, MSP_TEAL, b, 2);
