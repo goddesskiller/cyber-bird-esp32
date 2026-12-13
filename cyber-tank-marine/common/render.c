@@ -20797,15 +20797,33 @@ int render_shelf_card_tap(float x, float y) {
  * shelves bottom right; LAST CHECKED under the title (the list works with
  * no Wi-Fi). */
 static int sh_wrap(ctx_t *c, int x, int y, int maxw, int pitch, int max_lines, uint32_t rgb, const char *s) {
-    char line[64]; int n = 0, lines = 0, maxc = maxw / 6;
-    if (maxc > 63) maxc = 63;
+    char line[128]; int n = 0, lines = 0;
     while (*s && lines < max_lines) {
-        const char *w = s; while (*w == ' ') w++;
-        const char *e = w; while (*e && *e != ' ') e++;
-        int wl = (int)(e - w);
-        if (n && n + 1 + wl > maxc) { line[n] = 0; draw_text(c, x, y, 1, rgb, line); y += pitch; lines++; n = 0; continue; }
-        if (n) line[n++] = ' ';
-        memcpy(line + n, w, (size_t)wl); n += wl; s = e;
+        if ((unsigned char)*s >= 0x80) {
+            const char *next = s;
+            (void)cn_utf8_next(&next);
+            int cl = (int)(next - s);
+            if (n + cl >= (int)sizeof line) break;
+            memcpy(line + n, s, (size_t)cl); line[n + cl] = 0;
+            if (n && text_w(line, 1) > maxw) {
+                line[n] = 0; draw_text(c, x, y, 1, rgb, line); y += pitch; lines++; n = 0; continue;
+            }
+            n += cl; s = next;
+        } else {
+            const char *w = s; while (*w == ' ') w++;
+            if (!*w) break;
+            if ((unsigned char)*w >= 0x80) { s = w; continue; }
+            const char *e = w; while (*e && *e != ' ' && (unsigned char)*e < 0x80) e++;
+            int wl = (int)(e - w);
+            if (n + 1 + wl >= (int)sizeof line) break;
+            int prev = n;
+            if (n && (unsigned char)line[n - 1] < 0x80) line[n++] = ' ';
+            memcpy(line + n, w, (size_t)wl); line[n + wl] = 0;
+            if (prev && text_w(line, 1) > maxw) {
+                line[prev] = 0; draw_text(c, x, y, 1, rgb, line); y += pitch; lines++; n = 0; continue;
+            }
+            n += wl; s = e;
+        }
     }
     if (n && lines < max_lines) { line[n] = 0; draw_text(c, x, y, 1, rgb, line); lines++; }
     return lines;
@@ -20825,8 +20843,8 @@ void render_library(uint16_t *fb, int stride, const library_row_t *row, int n, i
         sh_tank(&c, x0, y, SH_TW, SH_IH, r->thumb, r->locked);
         int tx = x0 + SH_TW + 12, tw = x1 - bw - 10 - tx;
         draw_text(&c, tx, y + 2, 2, r->locked ? MSP_QUIET : 0xffffff, r->name);
-        int ln = sh_wrap(&c, tx, y + 24, tw, 11, (SH_BOX_H - 38) / 11, r->locked ? MSP_QUIET : MSP_TEAL, r->line);   /* as many lines as the picture is tall */
-        int tagy = y + 24 + ln * 11 + 6;
+        int ln = sh_wrap(&c, tx, y + 24, tw, 14, (SH_BOX_H - 36) / 14, r->locked ? MSP_QUIET : MSP_TEAL, r->line);
+        int tagy = y + 24 + ln * 14 + 4;
         if (r->experimental) { sh_flask(&c, tx, tagy - 1, MSP_QUIET); draw_text(&c, tx + 10, tagy, 1, MSP_QUIET, "实验性"); }
         else if (r->installed) draw_text(&c, tx, tagy, 1, MSP_QUIET, "已安装");
         int bx = x1 - bw, by = y + 10;

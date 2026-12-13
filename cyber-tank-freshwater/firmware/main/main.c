@@ -1507,14 +1507,14 @@ static void shelf_render(uint16_t *fb) {
                                                                  one of each; their pictures baked (lib_thumbs.h: there on the first frame) */
                 uint16_t *pt = s_sh_thumbs + (size_t)tw * th, *mt = s_sh_thumbs + (size_t)tw * th * 2;
                 const bool pic_p = lib_thumb(LIB_THUMB_PIRANHA, pt, tw, th), pic_m = lib_thumb(LIB_THUMB_MINNOWS, mt, tw, th);
-                const int pp = shelf_xt_price(SHELF_TYPE_PIRANHA), pm = shelf_xt_price(SHELF_TYPE_MINNOWS); const bool crew = net_port_crew();
+                const int pp = shelf_xt_price(SHELF_TYPE_PIRANHA), pm = shelf_xt_price(SHELF_TYPE_MINNOWS);
                 library_row_t r[2] = {
-                    { "PIRANHAS", "A HUNGRY SHOAL IN DARK WATER. TAP TO DROP MEAT.", pic_p ? pt : NULL, true, pp < 0, pp < 0 ? 0 : pp, pp < 0, pp >= 0 && !crew },
-                    { "MINNOWS", "HUNDREDS OF TINY FISH MOVING AS ONE. TAP, DRAG OR FEED.", pic_m ? mt : NULL, true, pm < 0, pm < 0 ? 0 : pm, pm < 0, pm >= 0 && !crew } };
+                    { "食人鱼缸", "暗水中的饥饿食人鱼群，轻触水面投喂肉块。", pic_p ? pt : NULL, true, pp < 0, pp < 0 ? 0 : pp, pp < 0, false },
+                    { "灵动鱼群缸", "数百条小鱼整齐群游，轻触、滑动或喂食互动。", pic_m ? mt : NULL, true, pm < 0, pm < 0 ? 0 : pm, pm < 0, false } };
 #ifdef TANK_P4
                 r[0].locked = r[1].locked = true;             /* (the big screens: NOT YET, whatever the shelf holds - 0.4.4) */
 #endif
-                render_library(s_shelf_page, TANK_W, r, 2, (int)tank.sd_balance, "MORE KINDS OF TANK ARE COMING");
+                render_library(s_shelf_page, TANK_W, r, 2, (int)tank.sd_balance, "攒沙币即可解锁全部特色鱼缸");
                 if (s_sh_note) { render_library_note_name(s_note_name); render_library_note(s_shelf_page, TANK_W); render_library_note_name(NULL); }
             } else {
                 const uint16_t *fish_th = s_jm ? NULL : s_shelf_thumb;   /* (a jelly tank on the glass: a fish tank's own snapshot from the shelf) */
@@ -1522,11 +1522,11 @@ static void shelf_render(uint16_t *fb) {
                     if (shelf_get(k)->type == SHELF_TYPE_FISH && shelf_thumb(k, s_sh_thumbs, (size_t)tw * th)) fish_th = s_sh_thumbs;
                 const unsigned have = shelf_jelly_themes(); const bool all = have == (1u << JELLY_THEME_N) - 1;   /* (0.4.3: up to three, one a theme) */
                 library_row_t r[2] = {
-                    { "FISH TANK", "FISH THAT THINK FOR THEMSELVES. FEED THEM, TEND THE TANK, WATCH THEM GROW.",
+                    { "经典鱼缸", "会自主思考的 AI 小鱼，喂食照料、看它们长大繁育。",
                       fish_th, false, true, shelf_price(), false, false },
-                    { "JELLY TANK", all ? JELLY_ROW_ALL : "GLOWING JELLIES DRIFTING IN THE DARK. NOTHING TO DO BUT WATCH.",
-                      jth[0], true, have != 0, 0, all, jelly_row_locked() } };
-                render_library(s_shelf_page, TANK_W, r, 2, (int)tank.sd_balance, "MORE KINDS OF TANK ARE COMING");
+                    { "发光水母缸", all ? "三款主题水母缸已全部收集。" : "暗夜中漂浮的发光水母，静静观赏治愈减压。",
+                      jth[0], true, have != 0, all ? 0 : 300, all, false } };
+                render_library(s_shelf_page, TANK_W, r, 2, (int)tank.sd_balance, "攒沙币即可解锁全部特色鱼缸");
                 if (s_sh_note) render_library_note(s_shelf_page, TANK_W);
             }
         } else {
@@ -1842,9 +1842,12 @@ static void shelf_tap(float x, float y, int64_t press_us) {   /* (press_us: when
                 s_pick = r - JP_TAP_THEME0; tank_emit(TEV_WHEEL_TICK, -1); return; }
             if (r != JP_TAP_NEW || s_pick < 0) return;
             if (shelf_jelly_themes() >> s_pick & 1) { ESP_LOGI(TAG, "MY TANKS: a %s jelly tank is already here (one a theme)", jelly_theme_name(s_pick)); s_sh_pick = false; return; }
+            if (tank.sd_balance < 300) { ESP_LOGI(TAG, "MY TANKS: jelly tank costs 300, wallet has %d", (int)tank.sd_balance); s_sh_pick = false; return; }
             if (shelf_free_places() < 1) { ESP_LOGI(TAG, "MY TANKS: the shelves are full"); return; }
-            int i = shelf_new_jelly(s_pick, JELLY_TANK_NAMES[s_pick], clock_port_now_unix());   /* (free: no wallet write, so no journal) */
+            int i = shelf_new_jelly(s_pick, JELLY_TANK_NAMES[s_pick], clock_port_now_unix());
             if (i < 0) { ESP_LOGE(TAG, "MY TANKS: the jelly tank could not be made (the flash refused)"); return; }
+            tank.sd_balance -= 300;
+            progression_save(&tank);
             jelly_prefs_forget(s_pick);                       /* (a new jelly tank starts with its theme's own light, the jet off) */
             tank_emit(TEV_CONFIRM, -1);
             s_sh_pick = false; s_sh_lib = false; s_sh_page = shelf_get(i)->pos / 8; touch_port_shelf_back();
@@ -1868,7 +1871,6 @@ static void shelf_tap(float x, float y, int64_t press_us) {   /* (press_us: when
             const int ty = r == LIB_TAP_ROW0 ? SHELF_TYPE_PIRANHA : SHELF_TYPE_MINNOWS, price = shelf_xt_price(ty);
             const char *nm = ty == SHELF_TYPE_PIRANHA ? "PIRANHAS" : "MINNOWS";
             if (price < 0) return;                            /* INSTALLED: nothing to tap (one a kind) */
-            if (!net_port_crew()) { s_sh_note = true; s_note_name = nm; open_wait_start(&s_lib_wait, esp_timer_get_time()); ESP_LOGI(TAG, "MY TANKS: the %s row on a board off the crew - its note", nm); return; }
             if (tank.sd_balance < price) { ESP_LOGI(TAG, "MY TANKS: %s costs %d, the wallet has %d", nm, price, (int)tank.sd_balance); return; }
             if (shelf_free_places() < 1) { ESP_LOGI(TAG, "MY TANKS: the shelves are full"); return; }
             int i = progression_get_xt(&tank, ty, clock_port_now_unix());   /* (journaled the first time: the tank and its 500, both or neither) */
@@ -1882,8 +1884,8 @@ static void shelf_tap(float x, float y, int64_t press_us) {   /* (press_us: when
         if (r == LIB_TAP_BACK) { s_sh_lib = false; touch_port_shelf_back(); return; }   /* (BACK stands where CLOSE does: its double, R2T-5) */
         if (r == LIB_TAP_ROW0 + 1) {                          /* THE JELLY TANK's row */
             if (shelf_jelly_themes() == (1u << JELLY_THEME_N) - 1) return;       /* ALL THREE INSTALLED: nothing to tap (0.4.3: one a theme) */
-            if (!net_port_crew()) { s_sh_note = true; ESP_LOGI(TAG, "MY TANKS: the jelly row on a board off the crew - its note"); }
-            else { s_sh_pick = true; s_pick = -1; ESP_LOGI(TAG, "MY TANKS: PICK A THEME"); }
+            if (tank.sd_balance < 300) { ESP_LOGI(TAG, "MY TANKS: jelly tank costs 300, wallet has %d", (int)tank.sd_balance); return; }
+            s_sh_pick = true; s_pick = -1; ESP_LOGI(TAG, "MY TANKS: PICK A THEME");
             open_wait_start(&s_lib_wait, esp_timer_get_time());
             return;
         }
