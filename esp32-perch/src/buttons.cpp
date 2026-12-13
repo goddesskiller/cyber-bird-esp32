@@ -129,8 +129,15 @@ bool btnWasReleased(uint8_t index) {
 
 bool buttonsTakeTap(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
     if (!s_tapReleased) return false;
+    if (s_tapX >= x0 && s_tapX <= x1 && s_tapY >= y0 && s_tapY <= y1) {
+        s_tapReleased = false;
+        return true;
+    }
+    return false;
+}
+
+void buttonsClearTap() {
     s_tapReleased = false;
-    return s_tapX >= x0 && s_tapX <= x1 && s_tapY >= y0 && s_tapY <= y1;
 }
 
 SwipeDir buttonsTakeSwipe() {

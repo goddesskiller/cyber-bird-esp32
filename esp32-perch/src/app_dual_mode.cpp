@@ -69,6 +69,7 @@ uint32_t s_hwDownMs = 0;
 // 图鉴状态
 int s_galleryIdx = 0;
 bool s_galleryHasSynth = false;
+bool s_playing = false;  // 开机/切换后默认静音，等用户点击「▶ 开始」再发声
 GalleryPlayMode s_playMode = PLAY_2_SONGS;
 uint32_t s_songDoneAtMs = 0;
 bool s_songDoneWaiting = false;
@@ -76,6 +77,7 @@ bool s_overlayVisible = false;
 uint32_t s_overlayUntil = 0;
 uint32_t s_volToastUntil = 0;
 uint32_t s_hintUntil = 0;  // 首次开机 2.5 秒手势轻引导
+PsramCanvas s_ovlCanvas(480, 480 - GAL_OVL_Y, 0, GAL_OVL_Y);
 
 // 杭州专属「猜猜我是谁」游戏状态
 int s_quizIdx = -1;
@@ -287,44 +289,90 @@ void clearMiniVolumeBar(uint16_t bg) {
 void drawFirstBootGestureHint() {
     const uint16_t bg = rgb565(24, 94, 122);
     const uint16_t border = rgb565(255, 232, 110);
-    displayGfx().fillRoundRect(44, 424, 392, 44, 22, bg);
-    displayGfx().drawRoundRect(44, 424, 392, 44, 22, border);
-    resultUiText(60, 434, 360, 26, "← 划一划换鸟 →   ↑↓ 调音量", 2, 1, RGB565_WHITE, bg);
+    // 用偶对齐离屏缓冲绘制提示条，彻底消除 CO5300 细黑线
+    constexpr int16_t W = 392;
+    constexpr int16_t H = 44;
+    PsramCanvas hint(W, H, 44, 424);
+    if (!hint.begin()) return;
+    hint.fillScreen(rgb565(16, 62, 82));
+    hint.fillRoundRect(0, 0, W, H, 22, bg);
+    hint.drawRoundRect(0, 0, W, H, 22, border);
+    const char* msg = "轻点屏幕 点「▶ 开始」听鸟叫";
+    const int tw = uiTextWidth(msg, 2);
+    const int tx = (tw > 0 && tw < W) ? (W - tw) / 2 : 16;
+    chineseTextDrawBuffer(hint.getFramebuffer(), W, H, tx, 8, 2, RGB565_WHITE, bg, msg);
+    constexpr int16_t STRIP_H = 16;
+    for (int16_t sy = 0; sy < H; sy += STRIP_H) {
+        const int16_t sh = (sy + STRIP_H <= H) ? STRIP_H : (H - sy);
+        displayGfx().draw16bitRGBBitmap(44, 424 + sy, hint.getFramebuffer() + (size_t)sy * W, W, sh);
+    }
 }
 
-// 童趣明亮糖果胶囊操作栏（上排 3 彩色大胶囊：猜杭州鸟 / 森林合唱 / 轮播；下排 4 直观大按钮：◀ / 音- / 音+ / ▶）
+void drawOvlButton(PsramCanvas& cv, int16_t x, int16_t y, int16_t w, int16_t h,
+                   uint16_t fill, uint16_t border, const char* label) {
+    cv.fillRoundRect(x, y, w, h, 16, fill);
+    cv.drawRoundRect(x, y, w, h, 16, border);
+    cv.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 15, border);
+    uint8_t sz = 2;
+    int tw = uiTextWidth(label, 2);
+    if (tw > 0 && tw + 12 <= w) {
+        int tw3 = uiTextWidth(label, 3);
+        if (tw3 > 0 && tw3 + 12 <= w && h >= 76) {
+            sz = 3;
+            tw = tw3;
+        }
+    }
+    const int16_t tx = (tw > 0 && tw < w) ? (int16_t)(x + (w - tw) / 2) : (int16_t)(x + 8);
+    const int16_t ty = (sz >= 3) ? (int16_t)(y + (h - 46) / 2) : (int16_t)(y + (h - 30) / 2);
+    chineseTextDrawBuffer(cv.getFramebuffer(), 480, 480 - GAL_OVL_Y, tx, ty, sz, RGB565_WHITE, fill, label);
+}
+
+void flushOverlayCanvas() {
+    constexpr int16_t H = 480 - GAL_OVL_Y;
+    constexpr int16_t STRIP_H = 16;
+    uint16_t* fb = s_ovlCanvas.getFramebuffer();
+    if (!fb) return;
+    for (int16_t sy = 0; sy < H; sy += STRIP_H) {
+        const int16_t sh = (sy + STRIP_H <= H) ? STRIP_H : (H - sy);
+        displayGfx().draw16bitRGBBitmap(0, GAL_OVL_Y + sy, fb + (size_t)sy * 480, 480, sh);
+    }
+}
+
+// 童趣明亮糖果胶囊操作栏（离屏 PSRAM 合成 + 16 行偶对齐刷屏，彻底消除按钮上下黑色细线！）
+// 上排 3 彩色大胶囊：? 猜鸟 | ♫ 合唱 | ▶ 开始 / ⏸ 暂停（同一按钮切换）
+// 下排 4 直观大按钮：◀ | 音- | 音+ | ▶
 void drawGalleryOverlay() {
+    if (!s_ovlCanvas.begin()) return;
     const uint16_t cBg = rgb565(18, 56, 82);       // 清爽明亮深晴空蓝
     const uint16_t cQuiz = rgb565(236, 126, 36);   // 暖阳橙（猜鸟游戏）
     const uint16_t cForest = rgb565(34, 158, 108); // 森林薄荷绿（森林合唱）
-    const uint16_t cRot = (s_playMode == PLAY_OFF) ? rgb565(84, 96, 110) : rgb565(26, 146, 178);
+    const uint16_t cPlay = s_playing ? rgb565(26, 146, 178) : rgb565(42, 178, 96);
     const uint16_t cNav = rgb565(34, 108, 152);    // 晴空蓝（左右/音量）
     const uint16_t cBorder = rgb565(180, 236, 248);
 
-    displayGfx().fillRect(0, GAL_OVL_Y, 480, 480 - GAL_OVL_Y, cBg);
-    drawGalleryVolumeBar();
+    s_ovlCanvas.fillScreen(cBg);
 
-    // 上排 3 个大彩色功能胶囊（152 x 86）
-    displayGfx().fillRoundRect(6, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cQuiz);
-    displayGfx().drawRoundRect(6, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cBorder);
-    resultUiText(14, GAL_TOP_ROW_Y + 24, 136, 40, "? 猜鸟", 3, 2, RGB565_WHITE, cQuiz);
+    // 音量进度条（顶部 6px）
+    const float ratio = audioGetVolume() / USER_MAX_VOLUME;
+    const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
+    s_ovlCanvas.fillRect(0, 0, fill, GAL_VOL_H, rgb565(255, 196, 54));
+    if (fill < 480) s_ovlCanvas.fillRect(fill, 0, 480 - fill, GAL_VOL_H, rgb565(22, 64, 92));
 
-    displayGfx().fillRoundRect(164, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cForest);
-    displayGfx().drawRoundRect(164, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cBorder);
-    resultUiText(172, GAL_TOP_ROW_Y + 24, 136, 40, "♫ 合唱", 3, 2, RGB565_WHITE, cForest);
+    const int16_t topY = GAL_TOP_ROW_Y - GAL_OVL_Y;
+    const int16_t botY = GAL_BAR_Y - GAL_OVL_Y;
 
-    displayGfx().fillRoundRect(322, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cRot);
-    displayGfx().drawRoundRect(322, GAL_TOP_ROW_Y, 152, GAL_TOP_ROW_H, 16, cBorder);
-    resultUiText(328, GAL_TOP_ROW_Y + 24, 140, 40, playModeLabel(s_playMode), 3, 2, RGB565_WHITE, cRot);
+    chineseTextSetWeight(600);
+    drawOvlButton(s_ovlCanvas, 6, topY, 152, GAL_TOP_ROW_H, cQuiz, cBorder, "? 猜鸟");
+    drawOvlButton(s_ovlCanvas, 164, topY, 152, GAL_TOP_ROW_H, cForest, cBorder, "♫ 合唱");
+    drawOvlButton(s_ovlCanvas, 322, topY, 152, GAL_TOP_ROW_H, cPlay, cBorder, s_playing ? "⏸ 暂停" : "▶ 开始");
 
-    // 下排 4 个超大直观按钮（112 x 100）：◀ | 音- | 音+ | ▶
     const char* labels[4] = {"◀", "音-", "音+", "▶"};
     for (int i = 0; i < 4; i++) {
-        const int x = 6 + i * 118;
-        displayGfx().fillRoundRect(x, GAL_BAR_Y, 112, GAL_BAR_H, 16, cNav);
-        displayGfx().drawRoundRect(x, GAL_BAR_Y, 112, GAL_BAR_H, 16, cBorder);
-        resultUiText(x + 8, GAL_BAR_Y + 30, 96, 42, labels[i], 3, 2, RGB565_WHITE, cNav);
+        const int16_t x = (int16_t)(6 + i * 118);
+        drawOvlButton(s_ovlCanvas, x, botY, 112, GAL_BAR_H, cNav, cBorder, labels[i]);
     }
+    chineseTextSetWeight(400);
+    flushOverlayCanvas();
 }
 
 void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
@@ -489,38 +537,37 @@ void drawForestHeader() {
 }
 
 void drawForestOverlay() {
+    if (!s_ovlCanvas.begin()) return;
     const uint16_t cBg = rgb565(14, 22, 30);
     const uint16_t cBtnBg = rgb565(28, 42, 56);
     const uint16_t cPillBg = rgb565(34, 128, 92);
     const uint16_t cRule = rgb565(255, 200, 72);
-    const uint16_t cText = RGB565_WHITE;
 
-    displayGfx().fillRect(0, GAL_OVL_Y, 480, 480 - GAL_OVL_Y, cBg);
-    drawGalleryVolumeBar();
+    s_ovlCanvas.fillScreen(cBg);
+    const float ratio = audioGetVolume() / USER_MAX_VOLUME;
+    const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
+    s_ovlCanvas.fillRect(0, 0, fill, GAL_VOL_H, rgb565(255, 196, 54));
+    if (fill < 480) s_ovlCanvas.fillRect(fill, 0, 480 - fill, GAL_VOL_H, rgb565(22, 64, 92));
 
-    displayGfx().fillRoundRect(8, GAL_TOP_ROW_Y, 224, GAL_TOP_ROW_H, 16, cPillBg);
-    displayGfx().drawRoundRect(8, GAL_TOP_ROW_Y, 224, GAL_TOP_ROW_H, 16, cRule);
+    const int16_t topY = GAL_TOP_ROW_Y - GAL_OVL_Y;
+    const int16_t botY = GAL_BAR_Y - GAL_OVL_Y;
+
+    chineseTextSetWeight(600);
     char denLabel[40];
     snprintf(denLabel, sizeof(denLabel), "氛围:%s", chorusDensityLabel());
-    resultUiText(14, GAL_TOP_ROW_Y + 24, 212, 42, denLabel, 3, 2, cText, cPillBg);
+    drawOvlButton(s_ovlCanvas, 8, topY, 224, GAL_TOP_ROW_H, cPillBg, cRule, denLabel);
+    drawOvlButton(s_ovlCanvas, 240, topY, 112, GAL_TOP_ROW_H, cBtnBg, cRule, "音-");
+    drawOvlButton(s_ovlCanvas, 360, topY, 112, GAL_TOP_ROW_H, cBtnBg, cRule, "音+");
 
-    displayGfx().fillRoundRect(240, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cBtnBg);
-    displayGfx().drawRoundRect(240, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cRule);
-    resultUiText(246, GAL_TOP_ROW_Y + 24, 100, 42, "音-", 3, 2, cText, cBtnBg);
-
-    displayGfx().fillRoundRect(360, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cBtnBg);
-    displayGfx().drawRoundRect(360, GAL_TOP_ROW_Y, 112, GAL_TOP_ROW_H, 16, cRule);
-    resultUiText(366, GAL_TOP_ROW_Y + 24, 100, 42, "音+", 3, 2, cText, cBtnBg);
-
-    const char* top[3] = {"换一批", "图鉴", chorusEnabled() ? "暂停" : "播放"};
+    const char* top[3] = {"换一批", "图鉴", chorusEnabled() ? "⏸ 暂停" : "▶ 开始"};
     const int zw = 480 / 3;
     for (int i = 0; i < 3; i++) {
-        const int x = i * zw;
-        const int w = (i == 2) ? 480 - x : zw;
-        displayGfx().fillRoundRect(x + 6, GAL_BAR_Y, w - 12, GAL_BAR_H, 16, cBtnBg);
-        displayGfx().drawRoundRect(x + 6, GAL_BAR_Y, w - 12, GAL_BAR_H, 16, cRule);
-        resultUiText(x + 12, GAL_BAR_Y + 30, w - 24, 42, top[i], 3, 2, cText, cBtnBg);
+        const int16_t x = (int16_t)(i * zw + 6);
+        const int16_t w = (int16_t)((i == 2 ? 480 - i * zw : zw) - 12);
+        drawOvlButton(s_ovlCanvas, x, botY, w, GAL_BAR_H, cBtnBg, cRule, top[i]);
     }
+    chineseTextSetWeight(400);
+    flushOverlayCanvas();
 }
 
 void drawForestScreen() {
@@ -569,7 +616,7 @@ void drawGalleryCurrent() {
     s_songDoneAtMs = 0;
     drawGalleryScreen(entry, s_galleryIdx, total);
 
-    if (s_galleryHasSynth && s_playMode != PLAY_OFF) {
+    if (s_playing && s_galleryHasSynth && s_playMode != PLAY_OFF) {
         audioRestorePlayback();
         audioSetRunning(true);
         chorusSetSlot(entry.speciesIndex + 1);
@@ -760,7 +807,8 @@ void handleGalleryTouch() {
         return;
     }
     if (buttonsTakeTap(320, GAL_OVL_Y, 480, GAL_BAR_Y)) {
-        s_playMode = (GalleryPlayMode)(((int)s_playMode + 1) % PLAY_MODE_COUNT);
+        // 统一「▶ 开始 / ⏸ 暂停」切换按钮
+        s_playing = !s_playing;
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
         drawGalleryCurrent();
         return;
@@ -1016,7 +1064,7 @@ void appDualModeLoop() {
     }
 
     if (s_screen == SCREEN_GALLERY) {
-        if (s_galleryHasSynth && s_playMode != PLAY_OFF) chorusTick();
+        if (s_playing && s_galleryHasSynth && s_playMode != PLAY_OFF) chorusTick();
         handleGalleryTouch();
         if (s_hintUntil && millis() >= s_hintUntil) {
             s_hintUntil = 0;
@@ -1072,5 +1120,6 @@ void appDualModeLoop() {
         }
     }
 
+    buttonsClearTap();
     delay(1);
 }

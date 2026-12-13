@@ -14,6 +14,15 @@ extern SdFs s_sdfat;
 
 namespace {
 constexpr int MAX_GALLERY_ITEMS = 1024;
+constexpr uint32_t GALLERY_INDEX_MAGIC = 0x47414C32UL;  // "GAL2"
+constexpr const char* GALLERY_INDEX_PATH = "/birds/.gallery_index.bin";
+
+struct GalleryIndexHeader {
+    uint32_t magic;
+    uint32_t count;
+    uint32_t hangzhouCount;
+    uint32_t itemSize;
+};
 
 struct GalleryItem {
     char safeName[48];
@@ -122,8 +131,32 @@ int galleryRefresh() {
     s_hangzhouCount = 0;
     if (!s_items) return 0;
 
-    // 仅快速校验 sticker.rgb565 体积与 meta.txt 关键字段（开机扫描 600+ 鸟种 < 1 秒）
+    // 优先读取二进制索引缓存（~37KB，20ms 内完成 666 种鸟加载，避免每次开机遍历 1332 个文件耗时数秒）
     sdLock();
+    if (s_sdfat.card() && s_sdfat.exists(GALLERY_INDEX_PATH)) {
+        FsFile idxFile = s_sdfat.open(GALLERY_INDEX_PATH, O_READ);
+        if (idxFile) {
+            GalleryIndexHeader hdr = {};
+            if (idxFile.read(&hdr, sizeof(hdr)) == (int)sizeof(hdr) &&
+                hdr.magic == GALLERY_INDEX_MAGIC &&
+                hdr.itemSize == sizeof(GalleryItem) &&
+                hdr.count > 0 && hdr.count <= MAX_GALLERY_ITEMS) {
+                const size_t bodyBytes = (size_t)hdr.count * sizeof(GalleryItem);
+                if (idxFile.read(s_items, bodyBytes) == (int)bodyBytes) {
+                    s_count = (int)hdr.count;
+                    s_hangzhouCount = (int)hdr.hangzhouCount;
+                    idxFile.close();
+                    sdUnlock();
+                    Serial.printf("gallery: fast-loaded %d birds (%d Hangzhou) from index cache\n",
+                                  s_count, s_hangzhouCount);
+                    return s_count;
+                }
+            }
+            idxFile.close();
+        }
+    }
+
+    // 首次开机无缓存时扫描 /birds 目录并自动生成索引缓存文件
     if (s_sdfat.card() && s_sdfat.exists("/birds")) {
         FsFile dir = s_sdfat.open("/birds");
         if (dir && dir.isDirectory()) {
@@ -150,6 +183,22 @@ int galleryRefresh() {
             }
         }
         dir.close();
+
+        if (s_count > 0) {
+            FsFile outIdx = s_sdfat.open(GALLERY_INDEX_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+            if (outIdx) {
+                GalleryIndexHeader hdr = {
+                    GALLERY_INDEX_MAGIC,
+                    (uint32_t)s_count,
+                    (uint32_t)s_hangzhouCount,
+                    (uint32_t)sizeof(GalleryItem),
+                };
+                outIdx.write(&hdr, sizeof(hdr));
+                outIdx.write(s_items, (size_t)s_count * sizeof(GalleryItem));
+                outIdx.sync();
+                outIdx.close();
+            }
+        }
     }
     sdUnlock();
 
@@ -258,6 +307,9 @@ bool gallerySaveBird(const char* safeName,
     }
     if (ok) {
         ok = writeFileAtomic(metaPath, metaData, metaLen);
+    }
+    if (ok) {
+        s_sdfat.remove(GALLERY_INDEX_PATH);  // 新鸟入库后重建快速索引
     }
     sdUnlock();
     return ok;

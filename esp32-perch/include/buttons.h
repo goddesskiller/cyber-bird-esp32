@@ -17,6 +17,7 @@ void buttonsUpdate();
 bool btnPressedFor(uint8_t index, uint32_t ms);
 bool btnWasReleased(uint8_t index);
 bool buttonsTakeTap(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
+void buttonsClearTap();
 SwipeDir buttonsTakeSwipe();
 bool buttonsAreTouch();
 

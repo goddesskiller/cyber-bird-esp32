@@ -270,7 +270,7 @@ void chineseTextBegin() {
         return;
     }
     SPI.begin(board::SD_SCK, board::SD_MISO, board::SD_MOSI, board::SD_CS);
-    delay(1000);
+    delay(80);
     sdLock();
     const bool mounted = s_sdfat.begin(board::SD_CS, SD_SCK_MHZ(40));
     sdUnlock();
