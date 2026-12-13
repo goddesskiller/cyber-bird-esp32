@@ -3775,6 +3775,7 @@ bool tank_decor_in(const tank_t *t, int item)    { int s = tank_decor_slot(item)
 bool tank_decor_locked(const tank_t *t, int item) { int s = tank_decor_slot(item); return s >= 0 && (t->sd_unlocks & DECOR_SLOT_BIT[s]) && (t->sd_locked & DECOR_SLOT_BIT[s]) != 0; }
 static bool decor_before(const tank_t *t, int ia, int ib) {       /* a is painted before (under) b at one depth */
     int sa = tank_decor_slot(ia), sb = tank_decor_slot(ib);
+    if (sa < 0 || sa >= DECOR_SLOTS || sb < 0 || sb >= DECOR_SLOTS) return sa < sb;
     return t->decor_rank[sa] != t->decor_rank[sb] ? t->decor_rank[sa] < t->decor_rank[sb] : sa < sb;
 }
 int  tank_decor_rank(const tank_t *t, int item) { int s = tank_decor_slot(item); return s < 0 ? 0 : t->decor_rank[s]; }
@@ -3794,7 +3795,7 @@ bool tank_decor_above(const tank_t *t, int a, int b) {
 }
 static void decor_normalize(tank_t *t) {                          /* ranks 1..n in the current order (ties resolved) */
     int items[DECOR_SLOTS], n = tank_decor_order(t, items);
-    for (int i = 0; i < n; i++) t->decor_rank[tank_decor_slot(items[i])] = (uint8_t)(i + 1);
+    for (int i = 0; i < n; i++) { int s = tank_decor_slot(items[i]); if (s >= 0 && s < DECOR_SLOTS) t->decor_rank[s] = (uint8_t)(i + 1); }
 }
 void tank_decor_raise(tank_t *t, int item) {
     int s = tank_decor_slot(item); if (s < 0) return;
