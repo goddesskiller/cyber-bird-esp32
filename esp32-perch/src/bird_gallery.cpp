@@ -16,6 +16,7 @@ namespace {
 constexpr int MAX_GALLERY_ITEMS = 1024;
 constexpr uint32_t GALLERY_INDEX_MAGIC = 0x47414C32UL;  // "GAL2"
 constexpr const char* GALLERY_INDEX_PATH = "/birds/.gallery_index.bin";
+constexpr const char* GALLERY_FAV_PATH = "/birds/.favorites.txt";
 
 struct GalleryIndexHeader {
     uint32_t magic;
@@ -32,8 +33,49 @@ struct GalleryItem {
 };
 
 GalleryItem* s_items = nullptr;
+uint8_t* s_favFlags = nullptr;  // 1 = 已收藏（持久化到 /birds/.favorites.txt）
 int s_count = 0;
 int s_hangzhouCount = 0;
+int s_favCount = 0;
+
+void loadFavoritesLocked() {
+    s_favCount = 0;
+    if (!s_items || !s_favFlags || s_count <= 0) return;
+    memset(s_favFlags, 0, (size_t)MAX_GALLERY_ITEMS);
+    if (!s_sdfat.card() || !s_sdfat.exists(GALLERY_FAV_PATH)) return;
+    FsFile f = s_sdfat.open(GALLERY_FAV_PATH, O_READ);
+    if (!f) return;
+    char line[64];
+    while (f.available()) {
+        int n = f.fgets(line, sizeof(line));
+        if (n <= 0) break;
+        while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n' || line[n - 1] == ' ')) {
+            line[--n] = 0;
+        }
+        if (n <= 0) continue;
+        for (int i = 0; i < s_count; i++) {
+            if (!s_favFlags[i] && strcasecmp(s_items[i].safeName, line) == 0) {
+                s_favFlags[i] = 1;
+                s_favCount++;
+                break;
+            }
+        }
+    }
+    f.close();
+}
+
+void saveFavoritesLocked() {
+    if (!s_items || !s_favFlags || !s_sdfat.card()) return;
+    FsFile f = s_sdfat.open(GALLERY_FAV_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+    if (!f) return;
+    for (int i = 0; i < s_count; i++) {
+        if (s_favFlags[i]) {
+            f.println(s_items[i].safeName);
+        }
+    }
+    f.sync();
+    f.close();
+}
 
 void sanitizeName(const char* src, char* dst, size_t cap) {
     if (!src || !dst || cap < 2) return;
@@ -123,6 +165,10 @@ void galleryInit() {
         s_items = (GalleryItem*)heap_caps_calloc(
             MAX_GALLERY_ITEMS, sizeof(GalleryItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
+    if (!s_favFlags) {
+        s_favFlags = (uint8_t*)heap_caps_calloc(
+            MAX_GALLERY_ITEMS, sizeof(uint8_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
     galleryRefresh();
 }
 
@@ -146,9 +192,10 @@ int galleryRefresh() {
                     s_count = (int)hdr.count;
                     s_hangzhouCount = (int)hdr.hangzhouCount;
                     idxFile.close();
+                    loadFavoritesLocked();
                     sdUnlock();
-                    Serial.printf("gallery: fast-loaded %d birds (%d Hangzhou) from index cache\n",
-                                  s_count, s_hangzhouCount);
+                    Serial.printf("gallery: fast-loaded %d birds (%d Hangzhou, %d fav) from index cache\n",
+                                  s_count, s_hangzhouCount, s_favCount);
                     return s_count;
                 }
             }
@@ -200,9 +247,11 @@ int galleryRefresh() {
             }
         }
     }
+    loadFavoritesLocked();
     sdUnlock();
 
-    Serial.printf("gallery: indexed %d birds (%d Hangzhou) from TF card\n", s_count, s_hangzhouCount);
+    Serial.printf("gallery: indexed %d birds (%d Hangzhou, %d fav) from TF card\n",
+                  s_count, s_hangzhouCount, s_favCount);
     return s_count;
 }
 
@@ -222,6 +271,48 @@ uint8_t galleryRarity(int index) {
 bool galleryIsHangzhou(int index) {
     if (!s_items || index < 0 || index >= s_count) return false;
     return s_items[index].hangzhou != 0;
+}
+
+bool galleryIsFavorite(int index) {
+    if (!s_favFlags || index < 0 || index >= s_count) return false;
+    return s_favFlags[index] != 0;
+}
+
+bool galleryToggleFavorite(int index) {
+    if (!s_favFlags || index < 0 || index >= s_count) return false;
+    if (s_favFlags[index]) {
+        s_favFlags[index] = 0;
+        if (s_favCount > 0) s_favCount--;
+    } else {
+        s_favFlags[index] = 1;
+        s_favCount++;
+    }
+    sdLock();
+    saveFavoritesLocked();
+    sdUnlock();
+    return s_favFlags[index] != 0;
+}
+
+int galleryFavoriteCount() {
+    return s_favCount;
+}
+
+int galleryStepIndex(int currentIndex, int delta, bool favoritesOnly) {
+    if (s_count <= 0) return 0;
+    if (!favoritesOnly || s_favCount <= 0) {
+        int next = (currentIndex + delta) % s_count;
+        if (next < 0) next += s_count;
+        return next;
+    }
+    const int step = (delta >= 0) ? 1 : -1;
+    int idx = currentIndex;
+    for (int tried = 0; tried < s_count; tried++) {
+        idx += step;
+        if (idx < 0) idx = s_count - 1;
+        else if (idx >= s_count) idx = 0;
+        if (s_favFlags && s_favFlags[idx]) return idx;
+    }
+    return currentIndex;
 }
 
 int galleryRandomHangzhouIndex(int excludeIndex) {
