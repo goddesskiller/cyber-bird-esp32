@@ -332,11 +332,16 @@ void drawFirstBootGestureHint() {
     }
 }
 
-void drawOvlButton(PsramCanvas& cv, int16_t x, int16_t y, int16_t w, int16_t h,
-                   uint16_t fill, uint16_t border, const char* label) {
+void drawOvlButtonFrame(PsramCanvas& cv, int16_t x, int16_t y, int16_t w, int16_t h,
+                        uint16_t fill, uint16_t border) {
     cv.fillRoundRect(x, y, w, h, 16, fill);
     cv.drawRoundRect(x, y, w, h, 16, border);
     cv.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 15, border);
+}
+
+void drawOvlButton(PsramCanvas& cv, int16_t x, int16_t y, int16_t w, int16_t h,
+                   uint16_t fill, uint16_t border, const char* label) {
+    drawOvlButtonFrame(cv, x, y, w, h, fill, border);
     uint8_t sz = 2;
     int tw = uiTextWidth(label, 2);
     if (tw > 0 && tw + 12 <= w) {
@@ -349,6 +354,60 @@ void drawOvlButton(PsramCanvas& cv, int16_t x, int16_t y, int16_t w, int16_t h,
     const int16_t tx = (tw > 0 && tw < w) ? (int16_t)(x + (w - tw) / 2) : (int16_t)(x + 8);
     const int16_t ty = (sz >= 3) ? (int16_t)(y + (h - 46) / 2) : (int16_t)(y + (h - 30) / 2);
     chineseTextDrawBuffer(cv.getFramebuffer(), 480, 480 - GAL_OVL_Y, tx, ty, sz, RGB565_WHITE, fill, label);
+}
+
+// 矢量几何图标绘制（不依赖字体字形，在 2.16" AMOLED 上锐利无锯齿）
+void drawIconHeart(PsramCanvas& cv, int16_t cx, int16_t cy, uint16_t col, bool filled) {
+    if (filled) {
+        cv.fillCircle(cx - 9, cy - 5, 10, col);
+        cv.fillCircle(cx + 9, cy - 5, 10, col);
+        cv.fillTriangle(cx - 19, cy - 2, cx + 19, cy - 2, cx, cy + 17, col);
+    } else {
+        cv.drawCircle(cx - 9, cy - 5, 10, col);
+        cv.drawCircle(cx - 9, cy - 5, 9, col);
+        cv.drawCircle(cx + 9, cy - 5, 10, col);
+        cv.drawCircle(cx + 9, cy - 5, 9, col);
+        cv.drawLine(cx - 18, cy, cx, cy + 17, col);
+        cv.drawLine(cx - 17, cy, cx, cy + 16, col);
+        cv.drawLine(cx + 18, cy, cx, cy + 17, col);
+        cv.drawLine(cx + 17, cy, cx, cy + 16, col);
+    }
+}
+
+void drawIconPlayPause(PsramCanvas& cv, int16_t cx, int16_t cy, uint16_t col, bool playing) {
+    if (playing) {
+        cv.fillRoundRect(cx - 13, cy - 16, 9, 32, 3, col);
+        cv.fillRoundRect(cx + 4, cy - 16, 9, 32, 3, col);
+    } else {
+        cv.fillTriangle(cx - 11, cy - 17, cx - 11, cy + 17, cx + 16, cy, col);
+    }
+}
+
+void drawIconPrevNext(PsramCanvas& cv, int16_t cx, int16_t cy, uint16_t col, bool isNext) {
+    if (isNext) {
+        cv.fillTriangle(cx - 13, cy - 15, cx - 13, cy + 15, cx + 8, cy, col);
+        cv.fillRoundRect(cx + 9, cy - 15, 5, 30, 2, col);
+    } else {
+        cv.fillRoundRect(cx - 14, cy - 15, 5, 30, 2, col);
+        cv.fillTriangle(cx + 13, cy - 15, cx + 13, cy + 15, cx - 8, cy, col);
+    }
+}
+
+void drawIconPlusMinus(PsramCanvas& cv, int16_t cx, int16_t cy, uint16_t col, bool isPlus) {
+    cv.fillRoundRect(cx - 14, cy - 3, 28, 6, 3, col);
+    if (isPlus) {
+        cv.fillRoundRect(cx - 3, cy - 14, 6, 28, 3, col);
+    }
+}
+
+const char* playModeIconLabel(GalleryPlayMode mode) {
+    switch (mode) {
+        case PLAY_1_SONG: return "1x";
+        case PLAY_2_SONGS: return "2x";
+        case PLAY_3_SONGS: return "3x";
+        case PLAY_CONTINUOUS: return "∞";
+        default: return "3x";
+    }
 }
 
 void flushOverlayCanvas() {
@@ -365,40 +424,62 @@ void flushOverlayCanvas() {
 // 童趣明亮糖果胶囊操作栏（离屏 PSRAM 合成 + 16 行偶对齐刷屏，彻底消除按钮上下黑色细线！）
 // 上排 4 彩色大胶囊：猜鸟 | 合唱 | ♥收藏/♥已藏 | ▶开始/⏸暂停
 // 下排 4 直观大按钮：◀ | 音- | 音+ | ▶
+// 2 行极简图标抽屉（除「猜鸟」「合唱」外全图标化，离屏 PSRAM 合成零细线！）
+// 顶部 6px：暖阳音量进度条
+// 上排（4 格 112x86）：[ 猜鸟 ] | [ 合唱 ] | [ ♥ 图标 ] | [ ▶ / ⏸ 图标 ]
+// 下排（5 格 88x100）：[ ⏮ ] | [ − ] | [ 3x / ∞ ] | [ + ] | [ ⏭ ]
 void drawGalleryOverlay() {
     if (!s_ovlCanvas.begin()) return;
-    const uint16_t cBg = rgb565(18, 56, 82);       // 清爽明亮深晴空蓝
-    const uint16_t cQuiz = rgb565(236, 126, 36);   // 暖阳橙（猜鸟游戏）
-    const uint16_t cForest = rgb565(34, 158, 108); // 森林薄荷绿（森林合唱）
+    const uint16_t cBg = rgb565(18, 56, 82);
+    const uint16_t cQuiz = rgb565(236, 126, 36);
+    const uint16_t cForest = rgb565(34, 158, 108);
     const bool isFav = galleryIsFavorite(s_galleryIdx);
-    const uint16_t cFav = isFav ? rgb565(216, 62, 114) : rgb565(96, 84, 138);
+    const uint16_t cFav = isFav ? rgb565(216, 62, 114) : rgb565(82, 74, 118);
     const uint16_t cPlay = s_playing ? rgb565(26, 146, 178) : rgb565(42, 178, 96);
-    const uint16_t cNav = rgb565(34, 108, 152);    // 晴空蓝（导航/音量）
-    const uint16_t cMode = rgb565(30, 124, 148);   // 轮播档位胶囊
+    const uint16_t cNav = rgb565(34, 108, 152);
+    const uint16_t cMode = rgb565(28, 128, 148);
     const uint16_t cBorder = rgb565(180, 236, 248);
 
     s_ovlCanvas.fillScreen(cBg);
-    chineseTextSetWeight(600);
 
-    // 第 1 排（y=6..46，高 40px）：[ 音- ]  [ 音量条 ]  [ 音+ ]
-    drawOvlButton(s_ovlCanvas, 6, 6, 92, 40, cNav, cBorder, "音-");
-    drawOvlButton(s_ovlCanvas, 382, 6, 92, 40, cNav, cBorder, "音+");
+    // 顶部 6px 音量条
     const float ratio = audioGetVolume() / USER_MAX_VOLUME;
-    const int barW = 264;
-    const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * (float)barW + 0.5f);
-    s_ovlCanvas.fillRoundRect(108, 20, barW, 12, 6, rgb565(22, 64, 92));
-    if (fill > 6) s_ovlCanvas.fillRoundRect(108, 20, fill, 12, 6, rgb565(255, 196, 54));
+    const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
+    s_ovlCanvas.fillRect(0, 0, fill, GAL_VOL_H, rgb565(255, 196, 54));
+    if (fill < 480) s_ovlCanvas.fillRect(fill, 0, 480 - fill, GAL_VOL_H, rgb565(22, 64, 92));
 
-    // 第 2 排（y=54..130，高 76px）：[ 猜鸟 ] [ 合唱 ] [ ♥收藏 ] [ ▶开始/⏸暂停 ]
-    drawOvlButton(s_ovlCanvas, 6, 54, 112, 76, cQuiz, cBorder, "猜鸟");
-    drawOvlButton(s_ovlCanvas, 124, 54, 112, 76, cForest, cBorder, "合唱");
-    drawOvlButton(s_ovlCanvas, 242, 54, 112, 76, cFav, cBorder, isFav ? "♥已藏" : "♥收藏");
-    drawOvlButton(s_ovlCanvas, 360, 54, 112, 76, cPlay, cBorder, s_playing ? "⏸暂停" : "▶开始");
+    const int16_t topY = GAL_TOP_ROW_Y - GAL_OVL_Y;
+    const int16_t botY = GAL_BAR_Y - GAL_OVL_Y;
 
-    // 第 3 排（y=138..212，高 74px）：[ ◀ 上一只 ] [ 叫3声 ] [ 下一只 ▶ ]
-    drawOvlButton(s_ovlCanvas, 6, 138, 148, 74, cNav, cBorder, "◀ 上一只");
-    drawOvlButton(s_ovlCanvas, 160, 138, 160, 74, cMode, cBorder, playModeLabel(s_playMode));
-    drawOvlButton(s_ovlCanvas, 326, 138, 148, 74, cNav, cBorder, "下一只 ▶");
+    chineseTextSetWeight(600);
+    // 上排 4 格：猜鸟 | 合唱 | ♥ | ▶/⏸
+    drawOvlButton(s_ovlCanvas, 6, topY, 112, GAL_TOP_ROW_H, cQuiz, cBorder, "猜鸟");
+    drawOvlButton(s_ovlCanvas, 124, topY, 112, GAL_TOP_ROW_H, cForest, cBorder, "合唱");
+
+    drawOvlButtonFrame(s_ovlCanvas, 242, topY, 112, GAL_TOP_ROW_H, cFav, cBorder);
+    drawIconHeart(s_ovlCanvas, 242 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, isFav);
+
+    drawOvlButtonFrame(s_ovlCanvas, 360, topY, 112, GAL_TOP_ROW_H, cPlay, cBorder);
+    drawIconPlayPause(s_ovlCanvas, 360 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, s_playing);
+
+    // 下排 5 格（每格 88x100，间距 6px）：⏮ | − | 1x/2x/3x/∞ | + | ⏭
+    const int16_t bx[5] = {8, 102, 196, 290, 384};
+    constexpr int16_t bw = 88;
+    const int16_t cy = botY + GAL_BAR_H / 2;
+
+    drawOvlButtonFrame(s_ovlCanvas, bx[0], botY, bw, GAL_BAR_H, cNav, cBorder);
+    drawIconPrevNext(s_ovlCanvas, bx[0] + bw / 2, cy, RGB565_WHITE, false);
+
+    drawOvlButtonFrame(s_ovlCanvas, bx[1], botY, bw, GAL_BAR_H, cNav, cBorder);
+    drawIconPlusMinus(s_ovlCanvas, bx[1] + bw / 2, cy, RGB565_WHITE, false);
+
+    drawOvlButton(s_ovlCanvas, bx[2], botY, bw, GAL_BAR_H, cMode, cBorder, playModeIconLabel(s_playMode));
+
+    drawOvlButtonFrame(s_ovlCanvas, bx[3], botY, bw, GAL_BAR_H, cNav, cBorder);
+    drawIconPlusMinus(s_ovlCanvas, bx[3] + bw / 2, cy, RGB565_WHITE, true);
+
+    drawOvlButtonFrame(s_ovlCanvas, bx[4], botY, bw, GAL_BAR_H, cNav, cBorder);
+    drawIconPrevNext(s_ovlCanvas, bx[4] + bw / 2, cy, RGB565_WHITE, true);
 
     chineseTextSetWeight(400);
     flushOverlayCanvas();
@@ -898,42 +979,25 @@ void handleGalleryTouch() {
         return;
     }
 
-    // 第 1 排（y=GAL_OVL_Y..GAL_OVL_Y+50）：音- | 音量条 | 音+
-    if (buttonsTakeTap(0, GAL_OVL_Y, 120, GAL_OVL_Y + 52)) {
-        wakeAndTouchActivity();
-        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
-        adjustKidSafeVolume(-0.10f);
-        drawGalleryOverlay();
-        return;
-    }
-    if (buttonsTakeTap(360, GAL_OVL_Y, 480, GAL_OVL_Y + 52)) {
-        wakeAndTouchActivity();
-        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
-        adjustKidSafeVolume(0.10f);
-        drawGalleryOverlay();
-        return;
-    }
-
-    // 第 2 排（y=GAL_OVL_Y+52..GAL_OVL_Y+134）：猜鸟 | 合唱 | ♥收藏 | ▶开始/⏸暂停
-    if (buttonsTakeTap(0, GAL_OVL_Y + 52, 120, GAL_OVL_Y + 134)) {
+    // 上排 4 格（y=GAL_OVL_Y..GAL_BAR_Y）：猜鸟 | 合唱 | ♥ | ▶/⏸
+    if (buttonsTakeTap(0, GAL_OVL_Y, 120, GAL_BAR_Y)) {
         wakeAndTouchActivity();
         startNextHangzhouQuiz();
         return;
     }
-    if (buttonsTakeTap(120, GAL_OVL_Y + 52, 240, GAL_OVL_Y + 134)) {
+    if (buttonsTakeTap(120, GAL_OVL_Y, 240, GAL_BAR_Y)) {
         wakeAndTouchActivity();
         s_overlayVisible = false;
         enterSynth();
         return;
     }
-    if (buttonsTakeTap(240, GAL_OVL_Y + 52, 360, GAL_OVL_Y + 134)) {
+    if (buttonsTakeTap(240, GAL_OVL_Y, 360, GAL_BAR_Y)) {
         wakeAndTouchActivity();
         const bool nowFav = galleryToggleFavorite(s_galleryIdx);
         if (!nowFav && s_favOnly && galleryFavoriteCount() == 0) {
             s_favOnly = false;
         }
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
-        // 零读卡秒刷新顶部星标和按钮！
         if (s_galleryCanvasValid) {
             drawGalleryHeaderToCanvas(s_curGalleryEntry, s_galleryIdx);
             flushScreenStrips(0, GAL_TITLE_H);
@@ -943,9 +1007,8 @@ void handleGalleryTouch() {
         }
         return;
     }
-    if (buttonsTakeTap(360, GAL_OVL_Y + 52, 480, GAL_OVL_Y + 134)) {
+    if (buttonsTakeTap(360, GAL_OVL_Y, 480, GAL_BAR_Y)) {
         wakeAndTouchActivity();
-        // 统一「▶ 开始 / ⏸ 暂停」切换按钮（零读卡毫秒级响应！）
         s_playing = !s_playing;
         s_songDoneWaiting = false;
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
@@ -963,24 +1026,37 @@ void handleGalleryTouch() {
         return;
     }
 
-    // 第 3 排（y=GAL_OVL_Y+134..480）：◀ 上一只 | 叫1/2/3声/连续 | 下一只 ▶
-    if (buttonsTakeTap(0, GAL_OVL_Y + 134, 156, 480)) {
+    // 下排 5 格（y=GAL_BAR_Y..480）：⏮ | − | 1x/2x/3x/∞ | + | ⏭
+    if (buttonsTakeTap(0, GAL_BAR_Y, 98, 480)) {
         wakeAndTouchActivity();
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
         s_galleryIdx = galleryStepIndex(s_galleryIdx, -1, s_favOnly);
         drawGalleryCurrent();
         return;
     }
-    if (buttonsTakeTap(156, GAL_OVL_Y + 134, 324, 480)) {
+    if (buttonsTakeTap(98, GAL_BAR_Y, 192, 480)) {
         wakeAndTouchActivity();
-        // 循环切换：叫1声 → 叫2声 → 叫3声 → 连续叫（跳过 PLAY_OFF，暂停由专用按钮控制）
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        adjustKidSafeVolume(-0.10f);
+        drawGalleryOverlay();
+        return;
+    }
+    if (buttonsTakeTap(192, GAL_BAR_Y, 286, 480)) {
+        wakeAndTouchActivity();
         s_playMode = (GalleryPlayMode)(((int)s_playMode + 1) % 4);
         s_songDoneWaiting = false;
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
         drawGalleryOverlay();
         return;
     }
-    if (buttonsTakeTap(324, GAL_OVL_Y + 134, 480, 480)) {
+    if (buttonsTakeTap(286, GAL_BAR_Y, 380, 480)) {
+        wakeAndTouchActivity();
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        adjustKidSafeVolume(0.10f);
+        drawGalleryOverlay();
+        return;
+    }
+    if (buttonsTakeTap(380, GAL_BAR_Y, 480, 480)) {
         wakeAndTouchActivity();
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
         s_galleryIdx = galleryStepIndex(s_galleryIdx, 1, s_favOnly);
