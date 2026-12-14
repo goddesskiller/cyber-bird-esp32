@@ -132,8 +132,8 @@ jobs:
               shutil.copy2(src, out / dst_name)
               parts.append({"path": f"{tank_id}/{dst_name}", "offset": int(off_hex, 16)})
 
-          # Append shared 7.5MB local AI fish mind model at 0x290000
-          parts.append({"path": "tank-shared/model_q4.bin", "offset": 0x290000})
+          # Append shared 7.2MB local AI fish mind model at 0x350000 (ota_0 expanded to 3.25MB)
+          parts.append({"path": "tank-shared/model_q4.bin", "offset": 0x350000})
 
           manifest = {
               "name": title,
@@ -205,11 +205,11 @@ jobs:
                   {"path": slot_a_parts[0x0], "offset": 0x0},
                   {"path": slot_a_parts[0x8000], "offset": 0x8000},
                   {"path": slot_a_parts[0x10000], "offset": 0x10000},
-                  {"path": "tank-shared/model_q4.bin", "offset": 0x290000},
+                  {"path": "tank-shared/model_q4.bin", "offset": 0x350000},
               ]
-              if 0xA90000 in slot_a_parts:
-                  parts.append({"path": slot_a_parts[0xA90000], "offset": 0xA90000})
-              parts.append({"path": slot_b_path, "offset": 0xAA0000})
+              if 0xAD0000 in slot_a_parts:
+                  parts.append({"path": slot_a_parts[0xAD0000], "offset": 0xAD0000})
+              parts.append({"path": slot_b_path, "offset": 0xAE0000})
               manifest = {
                   "name": name,
                   "version": ver,
