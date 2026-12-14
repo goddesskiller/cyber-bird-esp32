@@ -1107,16 +1107,12 @@ bool tank_at_finger(const tank_t *t, int i) {   /* (hold_time, not hold_active: 
 #define VEG_GROW_AWAKE_S    162000.0f /* nubs -> the ceiling in ~45 h awake (was 30 h
                                        * until 2026-09-23: a few hours' sleep put
                                        * every bed at the surface, every time) */
-#define VEG_GROW_SLEEP_S    72000.0f  /* ~20 h of sleep (was 10 h): one night takes a
-                                       * trimmed bed from a third of the glass to
-                                       * two thirds, the second reaches the ceilings */
+#define VEG_GROW_SLEEP_S    180000.0f /* ~50 h of sleep (slower than awake, no overnight jungle!) */
 #define VEG_SWORD_GROW      1.25f     /* the sword plant grows a bit faster than the
                                        * grass (~36 h awake / ~16 h asleep) */
 #define VEG_SLOW            0.60f     /* cruise speed factor inside a canopy */
 #define ALGAE_STEP_AWAKE_S  240.0f    /* one film growth step per 4 min awake */
-#define ALGAE_STEP_SLEEP_S  180.0f    /* (120 until 2026-09-23: a 7 h night filmed the
-                                       * glass to the cap, so every morning looked the
-                                       * same; now a night lands near ALGAE_DIRTY) */
+#define ALGAE_STEP_SLEEP_S  360.0f    /* half speed during sleep: ~2-3 nights before wiping */
 #define ALGAE_COVER_CAP     0.30f     /* growth stops claiming new cells here */
 #define WIPE_RADIUS      (ALGAE_CELL > 24 ? ALGAE_CELL * 0.75f : 20.0f)  /* squeegee half-width around the drag path: 20 px, or three quarters
                                                                             of a big cell (the home tank's 40 px cells, under a finger that wide) */
@@ -3943,7 +3939,6 @@ bool tank_decor_in(const tank_t *t, int item)    { int s = tank_decor_slot(item)
 bool tank_decor_locked(const tank_t *t, int item) { int s = tank_decor_slot(item); return s >= 0 && (t->sd_unlocks & DECOR_SLOT_BIT[s]) && (t->sd_locked & DECOR_SLOT_BIT[s]) != 0; }
 static bool decor_before(const tank_t *t, int ia, int ib) {       /* a is painted before (under) b at one depth */
     int sa = tank_decor_slot(ia), sb = tank_decor_slot(ib);
-    if (sa < 0 || sa >= DECOR_SLOTS || sb < 0 || sb >= DECOR_SLOTS) return sa < sb;
     return t->decor_rank[sa] != t->decor_rank[sb] ? t->decor_rank[sa] < t->decor_rank[sb] : sa < sb;
 }
 int  tank_decor_rank(const tank_t *t, int item) { int s = tank_decor_slot(item); return s < 0 ? 0 : t->decor_rank[s]; }
@@ -3963,7 +3958,7 @@ bool tank_decor_above(const tank_t *t, int a, int b) {
 }
 static void decor_normalize(tank_t *t) {                          /* ranks 1..n in the current order (ties resolved) */
     int items[DECOR_SLOTS], n = tank_decor_order(t, items);
-    for (int i = 0; i < n; i++) { int s = tank_decor_slot(items[i]); if (s >= 0 && s < DECOR_SLOTS) t->decor_rank[s] = (uint8_t)(i + 1); }
+    for (int i = 0; i < n; i++) t->decor_rank[tank_decor_slot(items[i])] = (uint8_t)(i + 1);
 }
 void tank_decor_raise(tank_t *t, int item) {
     int s = tank_decor_slot(item); if (s < 0) return;

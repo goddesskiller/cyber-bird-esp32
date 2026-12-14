@@ -79,9 +79,8 @@ bool  progression_dirty(void);
  * enough night ends in ravenous begging by itself. Returns the hours
  * simulated, or -1 when no clock was available (restore only). */
 #define PROGRESSION_SLEEP_CAP_S (7 * 24 * 3600)
-/* how much of a slept span the fish grow through (2026-09-14, Strato: "an
- * eight-hour sleep should be worth 2 hours of growth") */
-#define SLEEP_GROWTH_FRAC 0.25f
+/* how much of a slept span the fish grow through (0.08f: ~38 min growth per 8h sleep, ~3x slower than vanilla) */
+#define SLEEP_GROWTH_FRAC 0.08f
 float progression_wake(tank_t *t, int64_t now_unix);
 /* (0.4.2, audit PR-2) the tank badges the last wake's slept span earned (TMS_*: in practice FIRST FULL NIGHT'S SLEEP, which a
  * board only earns across a boot), taken: 0 after the first call, after any progression_tick (the boot is over) and after
