@@ -8,6 +8,21 @@
 static XPowersPMU s_power;
 static bool s_ready = false;
 
+static int axpReadReg(uint8_t reg) {
+    Wire.beginTransmission(AXP2101_SLAVE_ADDRESS);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return -1;
+    if (Wire.requestFrom((uint8_t)AXP2101_SLAVE_ADDRESS, (uint8_t)1) != 1) return -1;
+    return Wire.read();
+}
+
+static bool axpWriteReg(uint8_t reg, uint8_t val) {
+    Wire.beginTransmission(AXP2101_SLAVE_ADDRESS);
+    Wire.write(reg);
+    Wire.write(val);
+    return Wire.endTransmission() == 0;
+}
+
 bool boardPowerBegin() {
     Wire.begin(board::IIC_SDA, board::IIC_SCL);
     s_ready = s_power.begin(Wire, AXP2101_SLAVE_ADDRESS, board::IIC_SDA, board::IIC_SCL);
@@ -27,11 +42,11 @@ bool boardPowerBegin() {
         s_power.setBLDO2Voltage(3300);
         s_power.enableBLDO2();
         // 启用 AXP2101 PWR 键短按中断（REG 0x41 bit3），并清除开机按键残留标志
-        int en41 = s_power.readRegister(0x41);
-        if (en41 >= 0) s_power.writeRegister(0x41, (uint8_t)(en41 | 0x08));
-        s_power.writeRegister(0x48, 0xFF);
-        s_power.writeRegister(0x49, 0xFF);
-        s_power.writeRegister(0x4A, 0xFF);
+        const int en41 = axpReadReg(0x41);
+        if (en41 >= 0) axpWriteReg(0x41, (uint8_t)(en41 | 0x08));
+        axpWriteReg(0x48, 0xFF);
+        axpWriteReg(0x49, 0xFF);
+        axpWriteReg(0x4A, 0xFF);
         delay(30);
     }
     return s_ready;
@@ -47,10 +62,10 @@ bool boardPowerTakeShortPress() {
     const uint32_t now = millis();
     if (now - s_lastPollMs < 80) return false;  // 80ms 节流轮询，不占 I2C
     s_lastPollMs = now;
-    const int st = s_power.readRegister(0x49);
+    const int st = axpReadReg(0x49);
     if (st < 0) return false;
     if (st & 0x08) {
-        s_power.writeRegister(0x49, 0xFF);
+        axpWriteReg(0x49, 0xFF);
         return true;
     }
     return false;
