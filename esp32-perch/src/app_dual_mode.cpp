@@ -359,20 +359,15 @@ void drawOvlButton(PsramCanvas& cv, int16_t x, int16_t y, int16_t w, int16_t h,
 }
 
 // 矢量几何图标绘制（不依赖字体字形，在 2.16" AMOLED 上锐利无锯齿）
-void drawIconHeart(PsramCanvas& cv, int16_t cx, int16_t cy, uint16_t col, bool filled) {
-    if (filled) {
-        cv.fillCircle(cx - 9, cy - 5, 10, col);
-        cv.fillCircle(cx + 9, cy - 5, 10, col);
-        cv.fillTriangle(cx - 19, cy - 2, cx + 19, cy - 2, cx, cy + 17, col);
-    } else {
-        cv.drawCircle(cx - 9, cy - 5, 10, col);
-        cv.drawCircle(cx - 9, cy - 5, 9, col);
-        cv.drawCircle(cx + 9, cy - 5, 10, col);
-        cv.drawCircle(cx + 9, cy - 5, 9, col);
-        cv.drawLine(cx - 18, cy, cx, cy + 17, col);
-        cv.drawLine(cx - 17, cy, cx, cy + 16, col);
-        cv.drawLine(cx + 18, cy, cx, cy + 17, col);
-        cv.drawLine(cx + 17, cy, cx, cy + 16, col);
+// 空心爱心 = 外层白色实心爱心 − 内层按钮底色实心爱心镂空，与实心爱心轮廓 100% 一致！
+void drawIconHeart(PsramCanvas& cv, int16_t cx, int16_t cy, uint16_t col, uint16_t bg, bool filled) {
+    cv.fillCircle(cx - 9, cy - 5, 10, col);
+    cv.fillCircle(cx + 9, cy - 5, 10, col);
+    cv.fillTriangle(cx - 19, cy - 2, cx + 19, cy - 2, cx, cy + 17, col);
+    if (!filled) {
+        cv.fillCircle(cx - 8, cy - 4, 7, bg);
+        cv.fillCircle(cx + 8, cy - 4, 7, bg);
+        cv.fillTriangle(cx - 15, cy - 2, cx + 15, cy - 2, cx, cy + 13, bg);
     }
 }
 
@@ -459,7 +454,7 @@ void drawGalleryOverlay() {
     drawOvlButton(s_ovlCanvas, 124, topY, 112, GAL_TOP_ROW_H, cForest, cBorder, "合唱");
 
     drawOvlButtonFrame(s_ovlCanvas, 242, topY, 112, GAL_TOP_ROW_H, cFav, cBorder);
-    drawIconHeart(s_ovlCanvas, 242 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, isFav);
+    drawIconHeart(s_ovlCanvas, 242 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, cFav, isFav);
 
     drawOvlButtonFrame(s_ovlCanvas, 360, topY, 112, GAL_TOP_ROW_H, cPlay, cBorder);
     drawIconPlayPause(s_ovlCanvas, 360 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, s_playing);
