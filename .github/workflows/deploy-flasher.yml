@@ -243,5 +243,8 @@ jobs:
         with:
           path: docs
 
+      - name: Wait for GitHub Pages artifact index propagation
+        run: sleep 8
+
       - id: deployment
         uses: actions/deploy-pages@v4
