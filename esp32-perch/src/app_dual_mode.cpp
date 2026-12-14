@@ -513,19 +513,13 @@ void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
     const uint16_t cStage = rgb565(16, 62, 82);   // 与花叔贴纸底色无缝融合
     s_screenCanvas.fillScreen(cStage);
 
-    const bool showHeader = s_headerVisible || s_overlayVisible;
-    if (showHeader) {
-        drawGalleryHeaderToCanvas(entry, index);
-    }
+    // 图鉴页顶部鸟名+拼音+星级始终常驻显示（仅森林晨鸣页 4 秒后自动隐藏顶部文字进入全屏）
+    drawGalleryHeaderToCanvas(entry, index);
 
-    // 显示标题时贴纸 388x388 位于标题下方；标题隐藏后变成纯净全屏 424x424 居中满屏赏鸟！
-    const int16_t stSize = showHeader ? GAL_STICKER_SIZE : 424;
-    const int16_t stX = showHeader ? GAL_STICKER_X : 28;
-    const int16_t stY = showHeader ? GAL_STICKER_Y : 28;
     if (entry.hasSticker) {
         const uint16_t* sticker = galleryGetStickerFast(index);
         if (sticker) {
-            blitScaledStickerToScreen(sticker, stX, stY, stSize, cStage);
+            blitScaledStickerToScreen(sticker, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
         }
     }
     s_galleryCanvasValid = true;
@@ -949,16 +943,9 @@ void handleGalleryTouch() {
             wakeAndTouchActivity();
             s_hintUntil = 0;
             s_volToastUntil = 0;
-            const bool needRedrawHeader = !s_headerVisible;
-            s_headerVisible = true;
-            s_headerUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
             s_overlayVisible = true;
             s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
-            if (needRedrawHeader) {
-                drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
-            } else {
-                drawGalleryOverlay();
-            }
+            drawGalleryOverlay();
         }
         return;
     }
@@ -1079,13 +1066,12 @@ void handleGalleryTouch() {
         return;
     }
 
-    // 点击上方鸟图区域：立刻收起抽屉和顶部标题进入纯净全屏赏鸟
+    // 点击上方鸟图区域：零读卡秒收起抽屉，保留顶部鸟名与星级
     if (buttonsTakeTap(0, 0, 480, GAL_OVL_Y)) {
         wakeAndTouchActivity();
         s_overlayVisible = false;
-        s_headerVisible = false;
-        s_headerUntil = 0;
-        drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
+        if (s_galleryCanvasValid) flushScreenStrips(GAL_OVL_Y, 480);
+        else drawGalleryCurrent();
         return;
     }
 }
@@ -1402,13 +1388,9 @@ void appDualModeLoop() {
         }
         if (s_overlayVisible && millis() >= s_overlayUntil) {
             s_overlayVisible = false;
-            s_headerVisible = false;
-            s_headerUntil = 0;
-            drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
-        } else if (!s_overlayVisible && s_headerVisible && s_headerUntil && millis() >= s_headerUntil) {
-            s_headerVisible = false;
-            s_headerUntil = 0;
-            drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
+            // 零读卡秒关抽屉，保留顶部鸟名与星级
+            if (s_galleryCanvasValid) flushScreenStrips(GAL_OVL_Y, 480);
+            else drawGalleryCurrent();
         }
         const int total = galleryCount();
         // 空闲静默预加载：悄悄把「下一只 / 上一只」贴纸提前读入 16 槽 PSRAM 缓存，实现手指左右滑动 0ms 瞬切！
