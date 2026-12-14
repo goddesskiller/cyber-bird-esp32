@@ -62,9 +62,11 @@ DualScreen s_screen = SCREEN_GALLERY;
 uint32_t s_lastFrameMs = 0;
 uint32_t s_radarFrame = 0;
 
-// 实体按键状态
+// 实体按键状态（带 60ms 释放防抖 + 长按防连发锁）
 bool s_hwDown = false;
+bool s_hwLongHandled = false;
 uint32_t s_hwDownMs = 0;
+uint32_t s_hwUpSinceMs = 0;
 
 // 图鉴状态
 int s_galleryIdx = 0;
@@ -176,13 +178,27 @@ void drawOnlineBadgeIfConnected() {
 }
 
 void showToast(const char* msg, uint32_t durationMs = 2000) {
-    const int16_t y = 210;
-    const int16_t h = 56;
-    const uint16_t bg = rgb565(24, 32, 48);
-    const uint16_t border = rgb565(255, 200, 64);
-    displayGfx().fillRoundRect(36, y, 408, h, 12, bg);
-    displayGfx().drawRoundRect(36, y, 408, h, 12, border);
-    resultUiText(48, y + 14, 384, 30, msg, 2, 1, RGB565_WHITE, bg);
+    constexpr int16_t Y = 208;
+    constexpr int16_t H = 64;
+    const uint16_t bg = rgb565(24, 36, 56);
+    const uint16_t border = rgb565(255, 204, 68);
+    PsramCanvas tc(480, H, 0, Y);
+    if (tc.begin()) {
+        tc.fillScreen(rgb565(16, 62, 82));
+        tc.fillRoundRect(24, 2, 432, H - 4, 16, bg);
+        tc.drawRoundRect(24, 2, 432, H - 4, 16, border);
+        tc.drawRoundRect(25, 3, 430, H - 6, 15, border);
+        chineseTextSetWeight(600);
+        const int tw = uiTextWidth(msg, 2);
+        const int16_t tx = (tw > 0 && tw < 416) ? (int16_t)((480 - tw) / 2) : 36;
+        chineseTextDrawBuffer(tc.getFramebuffer(), 480, H, tx, 16, 2, RGB565_WHITE, bg, msg);
+        chineseTextSetWeight(400);
+        constexpr int16_t STRIP_H = 32;
+        for (int16_t sy = 0; sy < H; sy += STRIP_H) {
+            const int16_t sh = (sy + STRIP_H <= H) ? STRIP_H : (H - sy);
+            displayGfx().draw16bitRGBBitmap(0, Y + sy, tc.getFramebuffer() + (size_t)sy * 480, 480, sh);
+        }
+    }
     s_toastUntil = millis() + durationMs;
 }
 
@@ -1311,40 +1327,60 @@ void handleResultTouch() {
     }
 }
 
-// A/B 双系统切换：长按实体键 GPIO18 约 2 秒，一键切到另一槽位（如赛博鱼缸）并重启
+// A/B 双系统切换：长按实体键 GPIO18 约 1.5 秒，一键切到另一槽位（如赛博鱼缸）并重启
 void switchToOtherSystem() {
+    const esp_partition_t* running = esp_ota_get_running_partition();
     const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+    if (!other && running && running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) {
+        other = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
+    }
     esp_app_desc_t desc;
     if (!other || esp_ota_get_partition_description(other, &desc) != ESP_OK) {
-        showToast("未检测到另一系统（单系统固件）", 2000);
+        showToast("未检测到另一系统（当前为单系统）", 2200);
         return;
     }
     chorusSetEnabled(false);
     audioSetRunning(false);
     showToast("正在切换到另一系统...", 3000);
-    if (esp_ota_set_boot_partition(other) == ESP_OK) {
+    const esp_err_t err = esp_ota_set_boot_partition(other);
+    if (err == ESP_OK) {
         delay(250);
         esp_restart();
     } else {
-        showToast("切换系统失败", 2000);
+        char buf[48];
+        snprintf(buf, sizeof(buf), "切换系统失败 (0x%X)", (unsigned)err);
+        showToast(buf, 2500);
     }
 }
 
 void handlePhysicalButton() {
     const bool down = (digitalRead(PIN_BTN) == LOW);
     const uint32_t now = millis();
-    if (down && !s_hwDown) {
-        s_hwDown = true;
-        s_hwDownMs = now;
-    } else if (down && s_hwDown && (now - s_hwDownMs >= 1800)) {
-        // 长按 GPIO18 满 1.8 秒立刻触发双系统切换（无需松手等待）
+    if (down) {
+        s_hwUpSinceMs = 0;
+        if (!s_hwDown) {
+            s_hwDown = true;
+            s_hwLongHandled = false;
+            s_hwDownMs = now;
+        } else if (!s_hwLongHandled && (now - s_hwDownMs >= 1500)) {
+            // 长按 GPIO18 满 1.5 秒立刻触发双系统切换（带防抖与防连发锁）
+            s_hwLongHandled = true;
+            wakeAndTouchActivity();
+            switchToOtherSystem();
+        }
+    } else if (s_hwDown) {
+        // 60ms 释放防抖：避免外壳按键长按期间瞬间抖动被误判为松手短按
+        if (s_hwUpSinceMs == 0) {
+            s_hwUpSinceMs = now;
+            return;
+        }
+        if (now - s_hwUpSinceMs < 60) return;
+        const uint32_t held = s_hwUpSinceMs - s_hwDownMs;
+        const bool wasLong = s_hwLongHandled;
         s_hwDown = false;
-        wakeAndTouchActivity();
-        switchToOtherSystem();
-    } else if (!down && s_hwDown) {
-        const uint32_t held = now - s_hwDownMs;
-        s_hwDown = false;
-        if (held < 40) return;
+        s_hwLongHandled = false;
+        s_hwUpSinceMs = 0;
+        if (wasLong || held < 40) return;
         if (s_screenAsleep || s_screenDimmed) {
             wakeAndTouchActivity();
             return;
