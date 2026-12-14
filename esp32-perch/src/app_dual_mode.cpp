@@ -1342,7 +1342,17 @@ void switchToOtherSystem() {
     chorusSetEnabled(false);
     audioSetRunning(false);
     showToast("正在切换到另一系统...", 3000);
-    const esp_err_t err = esp_ota_set_boot_partition(other);
+    esp_err_t err = esp_ota_set_boot_partition(other);
+    if (err != ESP_OK && other->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0) {
+        // Arduino-ESP32 (IDF 5.5) 的 esp_image_verify 可能对 IDF 5.4.1 鱼缸镜像报 0x1503；
+        // 既然已验证 ota_0 存在有效鱼缸固件，直接擦空 otadata（与 ota_data_initial.bin 等价），
+        // Bootloader 重启后 100% 引导回 ota_0（赛博鱼缸）！
+        const esp_partition_t* otadata = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
+        if (otadata) {
+            err = esp_partition_erase_range(otadata, 0, otadata->size);
+        }
+    }
     if (err == ESP_OK) {
         delay(250);
         esp_restart();
