@@ -10,6 +10,7 @@
 #include "bird_cache.h"
 #include "bird_data.h"
 #include "bird_gallery.h"
+#include "board_power.h"
 #include "buttons.h"
 #include "chinese_text.h"
 #include "chorus.h"
@@ -1453,13 +1454,35 @@ void appDualModeSetup() {
     }
 }
 
+void enterScreenSleepNow() {
+    s_playing = false;
+    chorusSetEnabled(false);
+    audioSetRunning(false);
+    s_overlayVisible = false;
+    s_screenAsleep = true;
+    s_screenDimmed = false;
+    displaySetSleep(true);
+}
+
 void appDualModeLoop() {
     static bool s_prevWifi = false;
     httpBirdnetTick();
     buttonsUpdate();
     handlePhysicalButton();
 
-    // 息屏省电态：任意轻点或滑动立即唤醒屏幕（消费唤醒触摸，不误触按钮）
+    // 短按 PWR 电源键：立刻静音息屏 / 再按瞬间唤醒！
+    if (boardPowerTakeShortPress()) {
+        if (s_screenAsleep) {
+            wakeAndTouchActivity();
+        } else {
+            enterScreenSleepNow();
+        }
+        buttonsClearTap();
+        delay(20);
+        return;
+    }
+
+    // 息屏省电态：任意轻点、滑动或短按 PWR/KEY 立即唤醒屏幕（消费唤醒触摸，不误触按钮）
     if (s_screenAsleep) {
         if (buttonsTakeSwipe() != SWIPE_NONE || buttonsTakeTap(0, 0, 480, 480)) {
             wakeAndTouchActivity();

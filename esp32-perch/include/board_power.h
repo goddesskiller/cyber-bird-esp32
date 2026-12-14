@@ -2,3 +2,4 @@
 
 bool boardPowerBegin();
 void boardPowerShutdown();
+bool boardPowerTakeShortPress();
