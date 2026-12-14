@@ -16,6 +16,8 @@ int galleryRandomHangzhouIndex(int excludeIndex);
 bool galleryIsFavorite(int index);
 bool galleryToggleFavorite(int index);
 int galleryFavoriteCount();
+int galleryRandomFavoriteIndex(int excludeIndex);
+int galleryCollectFavoriteSpecies(int* outSpecies, int maxCount);
 int galleryStepIndex(int currentIndex, int delta, bool favoritesOnly);
 bool galleryLoadEntry(int index, CacheEntry& out);
 // 极速 0ms 内存加载（跳过 meta.txt 和 100KB CRC32）+ 16 槽 PSRAM 贴纸缓存与后台预取

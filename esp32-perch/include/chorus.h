@@ -46,6 +46,8 @@ void chorusSetDensity(uint8_t level);
 uint8_t chorusDensity();
 const char* chorusDensityLabel();
 void chorusReshuffle();
+bool chorusSetCustomRoster(const int* speciesIds, int count);
+bool chorusIsCustomRoster();
 
 // Number of individuals currently in the roster, for the display.
 int chorusRosterSize();

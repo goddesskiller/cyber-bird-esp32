@@ -106,11 +106,15 @@ void wakeAndTouchActivity() {
     }
 }
 
-// 杭州专属「猜猜我是谁」游戏状态
+// 杭州专属「猜猜我是谁」游戏状态（支持一键切换「杭州全库」↔「♥我的收藏」）
 int s_quizIdx = -1;
 bool s_quizRevealed = false;
+bool s_quizFavOnly = false;
 int s_quizSolvedCount = 0;
 CacheEntry s_quizEntry;
+
+// 森林晨鸣合唱状态（支持切换「随机森林」↔「♥我的收藏合唱团」）
+bool s_forestFavOnly = false;
 
 // 在线识鸟状态
 bool s_resultHasSynth = false;
@@ -537,30 +541,37 @@ void drawQuizScreen() {
     if (!s_screenCanvas.begin()) return;
     s_galleryCanvasValid = false;
     if (!s_quizRevealed) {
-        // 听声猜鸟态：全屏离屏渲染，彻底消除圆形和按钮上的横纹！
+        // 听声猜鸟态：全屏离屏渲染，支持点顶栏一键切换「杭州全库 ↔ ♥我的收藏」！
         const uint16_t cSky = rgb565(20, 96, 134);
-        const uint16_t cTop = rgb565(16, 76, 110);
+        const uint16_t cTop = s_quizFavOnly ? rgb565(186, 52, 98) : rgb565(16, 76, 110);
         const uint16_t cOrange = rgb565(242, 138, 42);
         const uint16_t cRing = rgb565(255, 232, 110);
         const uint16_t cCard = rgb565(34, 158, 108);
         const uint16_t cBorder = rgb565(200, 248, 230);
 
         s_screenCanvas.fillScreen(cSky);
-        s_screenCanvas.fillRect(0, 0, 480, 68, cTop);
+        s_screenCanvas.fillRect(0, 0, 480, 74, cTop);
 
         chineseTextSetWeight(600);
-        char topLine[48];
-        snprintf(topLine, sizeof(topLine), "杭州听声猜鸟  ·  已猜 %d 只", s_quizSolvedCount);
-        drawCenteredTextToScreen(20, 2, RGB565_WHITE, cTop, topLine);
+        char topLine[56];
+        if (s_quizFavOnly) {
+            snprintf(topLine, sizeof(topLine), "♥收藏猜鸟(%d) · 已猜%d只",
+                     galleryFavoriteCount(), s_quizSolvedCount);
+        } else {
+            snprintf(topLine, sizeof(topLine), "杭州猜鸟 · 已猜%d只", s_quizSolvedCount);
+        }
+        drawCenteredTextToScreen(12, 2, RGB565_WHITE, cTop, topLine);
+        drawCenteredTextToScreen(48, 1, cRing, cTop,
+                                 s_quizFavOnly ? "点顶栏切回杭州全库" : "点顶栏切 ♥ 只猜收藏");
 
-        // 中央饱满平滑橙色问号圆牌（点此可重听鸟叫）
-        s_screenCanvas.fillCircle(240, 186, 82, cRing);
-        s_screenCanvas.fillCircle(240, 186, 76, cOrange);
-        drawCenteredTextToScreen(148, 5, RGB565_WHITE, cOrange, "?");
+        // 中央饱满平滑橙色问号圆牌（点此可重听 3 遍鸟叫）
+        s_screenCanvas.fillCircle(240, 188, 82, cRing);
+        s_screenCanvas.fillCircle(240, 188, 76, cOrange);
+        drawCenteredTextToScreen(150, 5, RGB565_WHITE, cOrange, "?");
 
         // 圆牌下方居中星星线索
         const uint8_t rarity = galleryRarity(s_quizIdx);
-        drawCenteredTextToScreen(282, 2, cRing, cSky, rarityStarsText(rarity));
+        drawCenteredTextToScreen(284, 2, cRing, cSky, rarityStarsText(rarity));
 
         // 清晰居中提示语
         drawCenteredTextToScreen(324, 2, RGB565_WHITE, cSky, "点问号重听，猜猜是谁？");
@@ -618,9 +629,14 @@ void drawQuizScreen() {
 }
 
 void startNextHangzhouQuiz() {
-    const int nextIdx = galleryRandomHangzhouIndex(s_quizIdx);
+    if (s_quizFavOnly && galleryFavoriteCount() <= 0) {
+        s_quizFavOnly = false;
+    }
+    const int nextIdx = s_quizFavOnly
+                            ? galleryRandomFavoriteIndex(s_quizIdx)
+                            : galleryRandomHangzhouIndex(s_quizIdx);
     if (nextIdx < 0 || !galleryFastLoad(nextIdx, s_quizEntry)) {
-        showToast("未找到杭州鸟类题库");
+        showToast("未找到可用题库");
         return;
     }
     s_screen = SCREEN_QUIZ;
@@ -648,8 +664,8 @@ void drawForestHeader() {
     displayGfx().fillRect(0, 0, 480, GAL_TITLE_H, RGB565_BLACK);
     chineseTextSetWeight(600);
     resultUiText(14, 22, 136, 36, chorusDensityLabel(), 3, 2, RGB565_YELLOW, RGB565_BLACK);
-    const char* title = "森林晨鸣";
-    const uint16_t cAccent = 0xFD20;
+    const char* title = s_forestFavOnly ? "♥收藏合唱" : "森林晨鸣";
+    const uint16_t cAccent = s_forestFavOnly ? rgb565(255, 118, 168) : 0xFD20;
     int titleW = 0;
     uint8_t titleSize = 4;
     for (int sz = 5; sz >= 3; sz--) {
@@ -676,6 +692,8 @@ void drawForestOverlay() {
     const uint16_t cBg = rgb565(14, 22, 30);
     const uint16_t cBtnBg = rgb565(28, 42, 56);
     const uint16_t cPillBg = rgb565(34, 128, 92);
+    const uint16_t cFavBg = s_forestFavOnly ? rgb565(216, 62, 114) : rgb565(82, 74, 118);
+    const uint16_t cPlayBg = chorusEnabled() ? rgb565(26, 146, 178) : rgb565(42, 178, 96);
     const uint16_t cRule = rgb565(255, 200, 72);
 
     s_ovlCanvas.fillScreen(cBg);
@@ -691,18 +709,32 @@ void drawForestOverlay() {
     char denLabel[40];
     snprintf(denLabel, sizeof(denLabel), "氛围:%s", chorusDensityLabel());
     drawOvlButton(s_ovlCanvas, 8, topY, 224, GAL_TOP_ROW_H, cPillBg, cRule, denLabel);
-    drawOvlButton(s_ovlCanvas, 240, topY, 112, GAL_TOP_ROW_H, cBtnBg, cRule, "音-");
-    drawOvlButton(s_ovlCanvas, 360, topY, 112, GAL_TOP_ROW_H, cBtnBg, cRule, "音+");
 
-    const char* top[3] = {"换一批", "图鉴", chorusEnabled() ? "⏸ 暂停" : "▶ 开始"};
-    const int zw = 480 / 3;
-    for (int i = 0; i < 3; i++) {
-        const int16_t x = (int16_t)(i * zw + 6);
-        const int16_t w = (int16_t)((i == 2 ? 480 - i * zw : zw) - 12);
-        drawOvlButton(s_ovlCanvas, x, botY, w, GAL_BAR_H, cBtnBg, cRule, top[i]);
-    }
+    drawOvlButtonFrame(s_ovlCanvas, 240, topY, 112, GAL_TOP_ROW_H, cBtnBg, cRule);
+    drawIconPlusMinus(s_ovlCanvas, 240 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, false);
+
+    drawOvlButtonFrame(s_ovlCanvas, 360, topY, 112, GAL_TOP_ROW_H, cBtnBg, cRule);
+    drawIconPlusMinus(s_ovlCanvas, 360 + 56, topY + GAL_TOP_ROW_H / 2, RGB565_WHITE, true);
+
+    // 下排 4 格（112x100）：[ ♥收藏团/随机林 ] | [ 换一批 ] | [ 图鉴 ] | [ ▶ / ⏸ ]
+    drawOvlButtonFrame(s_ovlCanvas, 6, botY, 112, GAL_BAR_H, cFavBg, cRule);
+    drawIconHeart(s_ovlCanvas, 6 + 56, botY + GAL_BAR_H / 2, RGB565_WHITE, cFavBg, s_forestFavOnly);
+
+    drawOvlButton(s_ovlCanvas, 124, botY, 112, GAL_BAR_H, cBtnBg, cRule, "换一批");
+    drawOvlButton(s_ovlCanvas, 242, botY, 112, GAL_BAR_H, cBtnBg, cRule, "图鉴");
+
+    drawOvlButtonFrame(s_ovlCanvas, 360, botY, 112, GAL_BAR_H, cPlayBg, cRule);
+    drawIconPlayPause(s_ovlCanvas, 360 + 56, botY + GAL_BAR_H / 2, RGB565_WHITE, chorusEnabled());
+
     chineseTextSetWeight(400);
     flushOverlayCanvas();
+}
+
+bool applyForestFavoriteRoster() {
+    int spList[12];
+    const int n = galleryCollectFavoriteSpecies(spList, 12);
+    if (n <= 0) return false;
+    return chorusSetCustomRoster(spList, n);
 }
 
 void drawForestScreen() {
@@ -731,7 +763,12 @@ void enterSynth() {
     galaxySetSpecies(-1);
     audioRestorePlayback();
     audioSetRunning(true);
-    chorusReshuffle();
+    if (s_forestFavOnly && !applyForestFavoriteRoster()) {
+        s_forestFavOnly = false;
+        chorusReshuffle();
+    } else if (!s_forestFavOnly) {
+        chorusReshuffle();
+    }
     chorusSetEnabled(true);
     drawForestScreen();
     Serial.println("dual: entered FULLSCREEN FOREST CHORUS mode");
@@ -1094,7 +1131,22 @@ void handleQuizTouch() {
     }
 
     if (!s_quizRevealed) {
-        // 点底部「揭晓答案」按钮揭晓；点上方问号区域则立刻重听一遍鸟叫！
+        // 点顶栏（y=0..74）：一键切换「杭州全库 ↔ ♥ 只猜我的收藏」
+        if (buttonsTakeTap(0, 0, 480, 74)) {
+            wakeAndTouchActivity();
+            if (!s_quizFavOnly) {
+                if (galleryFavoriteCount() <= 0) {
+                    showToast("请先在图鉴点 ♥ 收藏小鸟", 1800);
+                    return;
+                }
+                s_quizFavOnly = true;
+            } else {
+                s_quizFavOnly = false;
+            }
+            startNextHangzhouQuiz();
+            return;
+        }
+        // 点底部「揭晓答案」按钮揭晓；点上方问号区域则立刻重听 3 遍鸟叫！
         if (buttonsTakeTap(40, 364, 440, 476)) {
             wakeAndTouchActivity();
             s_quizRevealed = true;
@@ -1102,7 +1154,7 @@ void handleQuizTouch() {
             drawQuizScreen();
             return;
         }
-        if (buttonsTakeTap(0, 68, 480, 364)) {
+        if (buttonsTakeTap(0, 74, 480, 364)) {
             wakeAndTouchActivity();
             if (s_quizEntry.speciesIndex >= 0 && s_quizEntry.speciesIndex < SPECIES_COUNT) {
                 audioRestorePlayback();
@@ -1136,7 +1188,15 @@ void handleSynthTouch() {
         for (uint8_t i = 0; i < 3; i++) btnWasReleased(i);
         const SwipeDir sw = buttonsTakeSwipe();
         if (sw == SWIPE_LEFT || sw == SWIPE_RIGHT) {
-            chorusReshuffle();
+            wakeAndTouchActivity();
+            if (s_forestFavOnly) {
+                if (!applyForestFavoriteRoster()) {
+                    s_forestFavOnly = false;
+                    chorusReshuffle();
+                }
+            } else {
+                chorusReshuffle();
+            }
             drawForestScreen();
             return;
         }
@@ -1185,18 +1245,46 @@ void handleSynthTouch() {
         drawGalleryVolumeBar();
         return;
     }
-    if (buttonsTakeTap(0, GAL_BAR_Y, 160, 480)) {
+    if (buttonsTakeTap(0, GAL_BAR_Y, 120, 480)) {
+        wakeAndTouchActivity();
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
-        chorusReshuffle();
+        if (!s_forestFavOnly) {
+            if (!applyForestFavoriteRoster()) {
+                showToast("请先在图鉴点 ♥ 收藏小鸟", 1800);
+                return;
+            }
+            s_forestFavOnly = true;
+        } else {
+            s_forestFavOnly = false;
+            chorusReshuffle();
+        }
+        s_headerVisible = true;
+        s_headerUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
         drawForestScreen();
         return;
     }
-    if (buttonsTakeTap(160, GAL_BAR_Y, 320, 480)) {
+    if (buttonsTakeTap(120, GAL_BAR_Y, 240, 480)) {
+        wakeAndTouchActivity();
+        s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
+        if (s_forestFavOnly) {
+            if (!applyForestFavoriteRoster()) {
+                s_forestFavOnly = false;
+                chorusReshuffle();
+            }
+        } else {
+            chorusReshuffle();
+        }
+        drawForestScreen();
+        return;
+    }
+    if (buttonsTakeTap(240, GAL_BAR_Y, 360, 480)) {
+        wakeAndTouchActivity();
         s_overlayVisible = false;
         enterGallery();
         return;
     }
-    if (buttonsTakeTap(320, GAL_BAR_Y, 480, 480)) {
+    if (buttonsTakeTap(360, GAL_BAR_Y, 480, 480)) {
+        wakeAndTouchActivity();
         s_overlayUntil = millis() + GAL_OVERLAY_TIMEOUT_MS;
         chorusSetEnabled(!chorusEnabled());
         drawForestOverlay();

@@ -71,6 +71,7 @@ static uint32_t s_soloGapUntil = 0;   // solo mode: pause between songs
 static bool s_soloWasBusy = false;
 static uint32_t s_soloCompletedSongs = 0;
 static uint8_t s_density = 1;         // 0=稀疏, 1=林间(默认), 2=热闹
+static bool s_customRoster = false;   // true = 我的收藏专属合唱团（禁止 rollRoster 随机替换）
 
 static float frand() {  // uniform [0, 1)
     return (float)(esp_random() & 0xFFFFFF) / 16777216.0f;
@@ -166,7 +167,7 @@ static int conspecific(int rosterIdx) {
 // Replace one species in the all-birds sample, keeping its two roster slots
 // together so the duet logic and the display palette still line up.
 static void rollRoster() {
-    if (s_slot != 0 || s_rosterN < BIRDS_PER_SPECIES_ALL) return;
+    if (s_customRoster || s_slot != 0 || s_rosterN < BIRDS_PER_SPECIES_ALL) return;
     int pair = (int)(frand() * (s_rosterN / BIRDS_PER_SPECIES_ALL));
     int base = pair * BIRDS_PER_SPECIES_ALL;
     // do not evict a bird that is mid-song: its player holds a copy, but the
@@ -314,13 +315,43 @@ const char* chorusDensityLabel() {
 }
 
 void chorusReshuffle() {
+    s_customRoster = false;
     s_slot = 0;
     s_mode = MODE_CHORUS;
     restart();
     reseedRoster();
 }
 
+bool chorusSetCustomRoster(const int* speciesIds, int count) {
+    if (!speciesIds || count <= 0) return false;
+    s_slot = 0;
+    s_mode = MODE_CHORUS;
+    s_customRoster = true;
+    restart();
+    s_rosterN = 0;
+    const int maxSpecies = ROSTER_MAX / BIRDS_PER_SPECIES_ALL;
+    int added = 0;
+    for (int k = 0; k < count && added < maxSpecies; k++) {
+        const int sp = speciesIds[k];
+        if (sp < 0 || sp >= SPECIES_COUNT) continue;
+        for (int i = 0; i < BIRDS_PER_SPECIES_ALL && s_rosterN < ROSTER_MAX; i++) {
+            makeIndividual(s_roster[s_rosterN], sp, i, s_rosterN);
+            s_rosterN++;
+        }
+        added++;
+    }
+    if (added == 0) {
+        s_customRoster = false;
+        reseedRoster();
+        return false;
+    }
+    return true;
+}
+
+bool chorusIsCustomRoster() { return s_customRoster; }
+
 void chorusSetSlot(int slot) {
+    s_customRoster = false;
     int n = SPECIES_COUNT + 1;
     s_slot = ((slot % n) + n) % n;
     restart();

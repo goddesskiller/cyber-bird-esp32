@@ -316,6 +316,57 @@ int galleryFavoriteCount() {
     return s_favCount;
 }
 
+int galleryRandomFavoriteIndex(int excludeIndex) {
+    if (!s_items || !s_favFlags || s_count <= 0 || s_favCount <= 0) return -1;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        int targetRank = (int)(esp_random() % (uint32_t)s_favCount);
+        int seen = 0;
+        for (int i = 0; i < s_count; i++) {
+            if (s_favFlags[i]) {
+                if (seen == targetRank) {
+                    if (i != excludeIndex || s_favCount <= 1) return i;
+                    break;
+                }
+                seen++;
+            }
+        }
+    }
+    for (int i = 0; i < s_count; i++) {
+        if (s_favFlags[i] && (i != excludeIndex || s_favCount <= 1)) return i;
+    }
+    return -1;
+}
+
+int galleryCollectFavoriteSpecies(int* outSpecies, int maxCount) {
+    if (!outSpecies || maxCount <= 0 || !s_items || !s_favFlags || s_count <= 0 || s_favCount <= 0) {
+        return 0;
+    }
+    // 收集所有收藏鸟的合法 speciesIndex（去重），若超过 maxCount 则随机抽样
+    int allSp[64];
+    int n = 0;
+    for (int i = 0; i < s_count && n < 64; i++) {
+        if (!s_favFlags[i]) continue;
+        const int sp = s_items[i].speciesIndex;
+        if (sp < 0) continue;
+        bool dup = false;
+        for (int j = 0; j < n; j++) {
+            if (allSp[j] == sp) { dup = true; break; }
+        }
+        if (!dup) allSp[n++] = sp;
+    }
+    if (n <= 0) return 0;
+    // Fisher-Yates 洗牌，确保超过 12 只收藏时点「换一批」也能轮流唱到
+    for (int i = n - 1; i > 0; i--) {
+        int j = (int)(esp_random() % (uint32_t)(i + 1));
+        int tmp = allSp[i];
+        allSp[i] = allSp[j];
+        allSp[j] = tmp;
+    }
+    const int take = (n < maxCount) ? n : maxCount;
+    for (int i = 0; i < take; i++) outSpecies[i] = allSp[i];
+    return take;
+}
+
 int galleryStepIndex(int currentIndex, int delta, bool favoritesOnly) {
     if (s_count <= 0) return 0;
     if (!favoritesOnly || s_favCount <= 0) {
