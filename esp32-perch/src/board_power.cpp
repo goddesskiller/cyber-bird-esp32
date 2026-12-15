@@ -41,6 +41,9 @@ bool boardPowerBegin() {
         s_power.enableBLDO1();
         s_power.setBLDO2Voltage(3300);
         s_power.enableBLDO2();
+        s_power.enableBattDetection();
+        s_power.enableBattVoltageMeasure();
+        s_power.enableVbusVoltageMeasure();
         // 启用 AXP2101 PWR 键短按中断（REG 0x41 bit3），并清除开机按键残留标志
         const int en41 = axpReadReg(0x41);
         if (en41 >= 0) axpWriteReg(0x41, (uint8_t)(en41 | 0x08));
@@ -69,4 +72,37 @@ bool boardPowerTakeShortPress() {
         return true;
     }
     return false;
+}
+
+int boardPowerBatteryPercent() {
+    if (!s_ready) return -1;
+    static uint32_t s_lastReadMs = 0;
+    static int s_cachedPct = -1;
+    const uint32_t now = millis();
+    if (s_lastReadMs != 0 && (now - s_lastReadMs < 5000)) {
+        return s_cachedPct;
+    }
+    s_lastReadMs = now;
+    if (!s_power.isBatteryConnect()) {
+        s_cachedPct = -1;
+        return -1;
+    }
+    int pct = s_power.getBatteryPercent();
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    s_cachedPct = pct;
+    return s_cachedPct;
+}
+
+bool boardPowerIsCharging() {
+    if (!s_ready) return false;
+    static uint32_t s_lastChgMs = 0;
+    static bool s_cachedChg = false;
+    const uint32_t now = millis();
+    if (s_lastChgMs != 0 && (now - s_lastChgMs < 5000)) {
+        return s_cachedChg;
+    }
+    s_lastChgMs = now;
+    s_cachedChg = s_power.isCharging();
+    return s_cachedChg;
 }
