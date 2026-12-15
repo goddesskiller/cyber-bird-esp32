@@ -40,13 +40,13 @@ constexpr int16_t GAL_TITLE_H = 88;
 constexpr int16_t GAL_STICKER_X = 46;
 constexpr int16_t GAL_STICKER_Y = 88;
 constexpr int16_t GAL_STICKER_SIZE = 388;  // 388x388 满屏居中鸟贴纸（避开顶部标题与圆角）
-constexpr int16_t GAL_OVL_Y = 262;         // 呼出操作栏起始 Y（总高 218px，超大糖果按钮）
-constexpr int16_t GAL_VOL_Y = 262;
+constexpr int16_t GAL_OVL_Y = 250;         // 呼出操作栏起始 Y（总高 230px，顶部含音量条+电量行）
+constexpr int16_t GAL_VOL_Y = 250;
 constexpr int16_t GAL_VOL_H = 6;
-constexpr int16_t GAL_TOP_ROW_Y = 276;
-constexpr int16_t GAL_TOP_ROW_H = 86;
-constexpr int16_t GAL_BAR_Y = 372;
-constexpr int16_t GAL_BAR_H = 100;
+constexpr int16_t GAL_TOP_ROW_Y = 282;
+constexpr int16_t GAL_TOP_ROW_H = 84;
+constexpr int16_t GAL_BAR_Y = 374;
+constexpr int16_t GAL_BAR_H = 98;
 constexpr uint32_t GAL_OVERLAY_TIMEOUT_MS = 4000;
 
 // 图鉴页轮播模式（按真实鸟鸣完整句数触发切换，绝不半截掐断鸟叫）
@@ -460,11 +460,12 @@ void drawGalleryOverlay() {
 
     s_ovlCanvas.fillScreen(cBg);
 
-    // 顶部 6px 音量条
+    // 顶部 6px 音量条 + 居中电池电量状态行（平时纯净隐藏，呼出抽屉清晰可见！）
     const float ratio = audioGetVolume() / USER_MAX_VOLUME;
     const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
     s_ovlCanvas.fillRect(0, 0, fill, GAL_VOL_H, rgb565(255, 196, 54));
     if (fill < 480) s_ovlCanvas.fillRect(fill, 0, 480 - fill, GAL_VOL_H, rgb565(22, 64, 92));
+    drawBatteryBadgeToCanvas(s_ovlCanvas, 480 - GAL_OVL_Y, 240, 10, cBg);
 
     const int16_t topY = GAL_TOP_ROW_Y - GAL_OVL_Y;
     const int16_t botY = GAL_BAR_Y - GAL_OVL_Y;
@@ -503,56 +504,57 @@ void drawGalleryOverlay() {
     flushOverlayCanvas();
 }
 
-// 与鱼缸同款风格：绘制电池图标 + 充电闪电 + 百分比（避开 2.16" 圆角）
-void drawBatteryBadgeOnScreen(int16_t rightX, int16_t y, uint16_t bg) {
+// 通用离屏画布电池徽章绘制（电池图标 + 充电闪电 + 百分比）
+void drawBatteryBadgeToCanvas(PsramCanvas& cv, int16_t canvasH, int16_t centerX, int16_t y, uint16_t bg) {
     const int pct = boardPowerBatteryPercent();
     if (pct < 0) return;
     const bool chg = boardPowerIsCharging();
-    uint16_t* fb = s_screenCanvas.getFramebuffer();
+    uint16_t* fb = cv.getFramebuffer();
     if (!fb) return;
 
     const uint16_t cFrame = rgb565(220, 245, 255);
-    uint16_t cFill = rgb565(78, 232, 132);  // 正常电量翠绿
+    uint16_t cFill = rgb565(78, 232, 132);
     if (chg) cFill = rgb565(96, 238, 160);
-    else if (pct <= 15) cFill = rgb565(255, 86, 86);
-    else if (pct <= 30) cFill = rgb565(255, 206, 64);
+    else if (pct <= 20) cFill = rgb565(255, 86, 86);
+    else if (pct <= 35) cFill = rgb565(255, 206, 64);
 
-    // 电池图标宽 26x13 + 正极凸起 3x5，右侧紧跟百分比数字
     char txt[16];
     snprintf(txt, sizeof(txt), "%d%%", pct);
     const int tw = uiTextWidth(txt, 1);
     const int16_t txtW = (tw > 0) ? (int16_t)tw : 28;
-    const int16_t txtX = (int16_t)(rightX - txtW);
-    const int16_t batX = (int16_t)(txtX - 34);
+    const int16_t boltW = chg ? 11 : 0;
+    const int16_t totalW = (int16_t)(boltW + 29 + 6 + txtW);
+    int16_t curX = (int16_t)(centerX - totalW / 2);
     const int16_t batY = (int16_t)(y + 3);
 
-    // 充电小闪电（画在电池左侧 10px 处）
     if (chg) {
         const uint16_t cBolt = rgb565(255, 232, 84);
-        const int16_t lx = (int16_t)(batX - 9);
-        s_screenCanvas.fillTriangle(lx + 4, batY, lx, batY + 7, lx + 4, batY + 7, cBolt);
-        s_screenCanvas.fillTriangle(lx + 3, batY + 6, lx + 7, batY + 6, lx + 3, batY + 13, cBolt);
+        cv.fillTriangle(curX + 4, batY, curX, batY + 7, curX + 4, batY + 7, cBolt);
+        cv.fillTriangle(curX + 3, batY + 6, curX + 7, batY + 6, curX + 3, batY + 13, cBolt);
+        curX += boltW;
     }
 
-    // 电池外框与正极头
-    s_screenCanvas.drawRoundRect(batX, batY, 26, 13, 3, cFrame);
-    s_screenCanvas.fillRect(batX + 26, batY + 4, 3, 5, cFrame);
-
-    // 电量填充条（内宽 22px）
+    cv.drawRoundRect(curX, batY, 26, 13, 3, cFrame);
+    cv.fillRect(curX + 26, batY + 4, 3, 5, cFrame);
     const int fillW = (pct * 22 + 50) / 100;
     if (fillW > 0) {
-        s_screenCanvas.fillRoundRect(batX + 2, batY + 2, fillW, 9, 1, cFill);
+        cv.fillRoundRect(curX + 2, batY + 2, fillW, 9, 1, cFill);
     }
 
-    // 百分比文字
-    chineseTextDrawBuffer(fb, 480, 480, txtX, y, 1, cFrame, bg, txt);
+    chineseTextDrawBuffer(fb, 480, canvasH, (int16_t)(curX + 35), y, 1, cFrame, bg, txt);
+}
+
+bool shouldShowBatteryAlert() {
+    const int pct = boardPowerBatteryPercent();
+    if (pct < 0) return false;
+    return boardPowerIsCharging() || pct <= 20;
 }
 
 void drawGalleryHeaderToCanvas(const CacheEntry& entry, int index) {
     const uint16_t cTop = rgb565(24, 114, 144);
     s_screenCanvas.fillRect(0, 0, 480, GAL_TITLE_H, cTop);
 
-    // 第一行：居中大字鸟名+拼音；第二行：居中星星 + 右侧电池图标与百分比（避开顶部圆角）
+    // 第一行：居中大字鸟名+拼音；第二行：仅居中星星（画面 100% 对称纯净）
     chineseTextSetWeight(600);
     drawTitleToScreenCanvas(entry.zh, 240, 392, 4, cTop);
     const uint8_t rarity = galleryRarity(index);
@@ -566,7 +568,6 @@ void drawGalleryHeaderToCanvas(const CacheEntry& entry, int index) {
         snprintf(sub, sizeof(sub), "%s", rarityStarsText(rarity));
     }
     drawCenteredTextToScreen(60, 1, rgb565(255, 228, 96), cTop, sub);
-    drawBatteryBadgeOnScreen(464, 60, cTop);
     chineseTextSetWeight(400);
 }
 
@@ -583,6 +584,10 @@ void drawGalleryScreen(const CacheEntry& entry, int index, int total) {
         if (sticker) {
             blitScaledStickerToScreen(sticker, GAL_STICKER_X, GAL_STICKER_Y, GAL_STICKER_SIZE, cStage);
         }
+    }
+    // 方案 3：平时极简隐藏；仅在充电中或低电量(<=20%)时，在底部正中自动提醒
+    if (shouldShowBatteryAlert()) {
+        drawBatteryBadgeToCanvas(s_screenCanvas, 480, 240, 452, cStage);
     }
     s_galleryCanvasValid = true;
 
@@ -626,7 +631,9 @@ void drawQuizScreen() {
         drawCenteredTextToScreen(12, 2, RGB565_WHITE, cTop, topLine);
         drawCenteredTextToScreen(48, 1, cRing, cTop,
                                  s_quizFavOnly ? "点顶栏切回杭州全库" : "点顶栏切 ♥ 只猜收藏");
-        drawBatteryBadgeOnScreen(464, 48, cTop);
+        if (shouldShowBatteryAlert()) {
+            drawBatteryBadgeToCanvas(s_screenCanvas, 480, 240, 456, cSky);
+        }
 
         // 中央饱满平滑橙色问号圆牌（点此可重听 3 遍鸟叫）
         s_screenCanvas.fillCircle(240, 188, 82, cRing);
@@ -765,6 +772,7 @@ void drawForestOverlay() {
     const int fill = (int)((ratio > 1.0f ? 1.0f : ratio) * 480.0f + 0.5f);
     s_ovlCanvas.fillRect(0, 0, fill, GAL_VOL_H, rgb565(255, 196, 54));
     if (fill < 480) s_ovlCanvas.fillRect(fill, 0, 480 - fill, GAL_VOL_H, rgb565(22, 64, 92));
+    drawBatteryBadgeToCanvas(s_ovlCanvas, 480 - GAL_OVL_Y, 240, 10, cBg);
 
     const int16_t topY = GAL_TOP_ROW_Y - GAL_OVL_Y;
     const int16_t botY = GAL_BAR_Y - GAL_OVL_Y;
@@ -1591,12 +1599,20 @@ void appDualModeLoop() {
             if (s_galleryCanvasValid) flushScreenStrips(GAL_OVL_Y, 480);
             else drawGalleryCurrent();
         }
-        // 每 30 秒静默刷新一次顶部电池电量图标（零读卡、零闪烁）
-        static uint32_t s_lastBatRedrawMs = 0;
-        if (s_galleryCanvasValid && millis() - s_lastBatRedrawMs >= 30000) {
-            s_lastBatRedrawMs = millis();
-            drawGalleryHeaderToCanvas(s_curGalleryEntry, s_galleryIdx);
-            flushScreenStrips(0, GAL_TITLE_H);
+        // 每 30 秒静默检查充电/低电量提醒状态变化（零读卡、零闪烁）
+        static uint32_t s_lastBatCheckMs = 0;
+        static int s_lastAlertPct = -2;
+        static bool s_lastAlertChg = false;
+        if (s_galleryCanvasValid && !s_overlayVisible && millis() - s_lastBatCheckMs >= 30000) {
+            s_lastBatCheckMs = millis();
+            const bool alertNow = shouldShowBatteryAlert();
+            const int pctNow = alertNow ? boardPowerBatteryPercent() : -1;
+            const bool chgNow = alertNow ? boardPowerIsCharging() : false;
+            if (pctNow != s_lastAlertPct || chgNow != s_lastAlertChg) {
+                s_lastAlertPct = pctNow;
+                s_lastAlertChg = chgNow;
+                drawGalleryScreen(s_curGalleryEntry, s_galleryIdx, galleryCount());
+            }
         }
         const int total = galleryCount();
         // 空闲静默预加载：悄悄把「下一只 / 上一只」贴纸提前读入 16 槽 PSRAM 缓存，实现手指左右滑动 0ms 瞬切！
